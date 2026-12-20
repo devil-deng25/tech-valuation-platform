@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "valuation-engine"
+version = "0.2.0"
+description = "科技成果评估·成本法确定性计算引擎（Decimal、零 IO、可追溯）"
+readme = { text = "确定性成本法评估内核：纯函数、零 IO、全程 Decimal，输出可审计的中间量与计算步骤。", content-type = "text/markdown" }
+requires-python = ">=3.11"
+license = { text = "MIT" }
+keywords = ["valuation", "cost-approach", "patent", "technology-transfer", "decimal", "deterministic"]
+dependencies = ["pydantic>=2.6"]
+classifiers = [
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Office/Business :: Financial",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+valuation_engine = ["py.typed"]
