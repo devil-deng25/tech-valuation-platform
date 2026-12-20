@@ -1,0 +1,88 @@
+{
+ "schema": "dq-waivers-v1",
+ "generated_at": "2026-12-20",
+ "description": "DQ 已知可接受问题豁免清单：保留原始值，仅不计入未豁免告警；每条须有原因与审批人",
+ "waivers": [
+  {
+   "rule_id": "DQ-005",
+   "dataset": "nuclear",
+   "month": "2014-07",
+   "field": "license",
+   "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+   "approved_by": "data-review",
+   "approved_at": "2026-12-20"
+  },
+  {
+   "rule_id": "DQ-005",
+   "dataset": "nuclear",
+   "month": "2014-07",
+   "field": "equity",
+   "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+   "approved_by": "data-review",
+   "approved_at": "2026-12-20"
+  },
+  {
+   "rule_id": "DQ-005",
+   "dataset": "nuclear",
+   "month": "2016-01",
+   "field": "license",
+   "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+   "approved_by": "data-review",
+   "approved_at": "2026-12-20"
+  },
+  {
+   "rule_id": "DQ-005",
+   "dataset": "nuclear",
+   "month": "2016-01",
+   "field": "equity",
+   "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+   "approved_by": "data-review",
+   "approved_at": "2026-12-20"
+  },
+  {
+   "rule_id": "DQ-005",
+   "dataset": "nuclear",
+   "month": "2016-05",
+   "field": "convert",
+   "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+   "approved_by": "data-review",
+   "approved_at": "2026-12-20"
+  },
+  {
+   "rule_id": "DQ-005",
+   "dataset": "nuclear",
+   "month": "2016-05",
+   "field": "license",
+   "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+   "approved_by": "data-review",
+   "approved_at": "2026-12-20"
+  },
+  {
+   "rule_id": "DQ-005",
+   "dataset": "nuclear",
+   "month": "2016-05",
+   "field": "equity",
+   "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+   "approved_by": "data-review",
+   "approved_at": "2026-12-20"
+  },
+  {
+   "rule_id": "DQ-005",
+   "dataset": "nuclear",
+   "month": "2017-01",
+   "field": "license",
+   "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+   "approved_by": "data-review",
+   "approved_at": "2026-12-20"
+  },
+  {
+   "rule_id": "DQ-005",
+   "dataset": "nuclear",
+   "month": "2017-01",
+   "field": "equity",
+   "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+   "approved_by": "data-review",
+   "approved_at": "2026-12-20"
+  }
+ ]
+}

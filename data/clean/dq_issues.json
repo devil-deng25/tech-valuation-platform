@@ -1,0 +1,173 @@
+{
+ "generated_at": "2026-12-20T05:02:53.654174+00:00",
+ "data_version": "params-2026.07.2",
+ "summary": {
+  "total": 9,
+  "unwaived": 0,
+  "waived": 9,
+  "by_severity": {},
+  "by_severity_all": {
+   "medium": 9
+  },
+  "by_rule": {},
+  "by_rule_all": {
+   "DQ-005": 9
+  },
+  "status": "passed"
+ },
+ "issues": [
+  {
+   "rule_id": "DQ-005",
+   "severity": "medium",
+   "dataset": "nuclear",
+   "month": "2014-07",
+   "message": "字段 license 环比波动 56.50% 超过阈值 50%（2014-06 → 2014-07），需复核",
+   "field": "license",
+   "prev": "0.760841",
+   "cur": "1.19069",
+   "change_pct": 56.5,
+   "waived": true,
+   "waiver": {
+    "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+    "approved_by": "data-review",
+    "approved_at": "2026-12-20"
+   }
+  },
+  {
+   "rule_id": "DQ-005",
+   "severity": "medium",
+   "dataset": "nuclear",
+   "month": "2014-07",
+   "message": "字段 equity 环比波动 56.50% 超过阈值 50%（2014-06 → 2014-07），需复核",
+   "field": "equity",
+   "prev": "8.310248",
+   "cur": "13.005248",
+   "change_pct": 56.5,
+   "waived": true,
+   "waiver": {
+    "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+    "approved_by": "data-review",
+    "approved_at": "2026-12-20"
+   }
+  },
+  {
+   "rule_id": "DQ-005",
+   "severity": "medium",
+   "dataset": "nuclear",
+   "month": "2016-01",
+   "message": "字段 license 环比波动 51.16% 超过阈值 50%（2015-12 → 2016-01），需复核",
+   "field": "license",
+   "prev": "1.53091",
+   "cur": "0.747692",
+   "change_pct": 51.16,
+   "waived": true,
+   "waiver": {
+    "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+    "approved_by": "data-review",
+    "approved_at": "2026-12-20"
+   }
+  },
+  {
+   "rule_id": "DQ-005",
+   "severity": "medium",
+   "dataset": "nuclear",
+   "month": "2016-01",
+   "message": "字段 equity 环比波动 57.15% 超过阈值 50%（2015-12 → 2016-01），需复核",
+   "field": "equity",
+   "prev": "16.721281",
+   "cur": "7.165258",
+   "change_pct": 57.15,
+   "waived": true,
+   "waiver": {
+    "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+    "approved_by": "data-review",
+    "approved_at": "2026-12-20"
+   }
+  },
+  {
+   "rule_id": "DQ-005",
+   "severity": "medium",
+   "dataset": "nuclear",
+   "month": "2016-05",
+   "message": "字段 convert 环比波动 54.34% 超过阈值 50%（2016-04 → 2016-05），需复核",
+   "field": "convert",
+   "prev": "0.569113",
+   "cur": "0.878373",
+   "change_pct": 54.34,
+   "waived": true,
+   "waiver": {
+    "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+    "approved_by": "data-review",
+    "approved_at": "2026-12-20"
+   }
+  },
+  {
+   "rule_id": "DQ-005",
+   "severity": "medium",
+   "dataset": "nuclear",
+   "month": "2016-05",
+   "message": "字段 license 环比波动 52.48% 超过阈值 50%（2016-04 → 2016-05），需复核",
+   "field": "license",
+   "prev": "0.356133",
+   "cur": "0.543017",
+   "change_pct": 52.48,
+   "waived": true,
+   "waiver": {
+    "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+    "approved_by": "data-review",
+    "approved_at": "2026-12-20"
+   }
+  },
+  {
+   "rule_id": "DQ-005",
+   "severity": "medium",
+   "dataset": "nuclear",
+   "month": "2016-05",
+   "message": "字段 equity 环比波动 52.48% 超过阈值 50%（2016-04 → 2016-05），需复核",
+   "field": "equity",
+   "prev": "3.412879",
+   "cur": "5.203825",
+   "change_pct": 52.48,
+   "waived": true,
+   "waiver": {
+    "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+    "approved_by": "data-review",
+    "approved_at": "2026-12-20"
+   }
+  },
+  {
+   "rule_id": "DQ-005",
+   "severity": "medium",
+   "dataset": "nuclear",
+   "month": "2017-01",
+   "message": "字段 license 环比波动 90.15% 超过阈值 50%（2016-12 → 2017-01），需复核",
+   "field": "license",
+   "prev": "0.553341",
+   "cur": "1.052194",
+   "change_pct": 90.15,
+   "waived": true,
+   "waiver": {
+    "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+    "approved_by": "data-review",
+    "approved_at": "2026-12-20"
+   }
+  },
+  {
+   "rule_id": "DQ-005",
+   "severity": "medium",
+   "dataset": "nuclear",
+   "month": "2017-01",
+   "message": "字段 equity 环比波动 118.90% 超过阈值 50%（2016-12 → 2017-01），需复核",
+   "field": "equity",
+   "prev": "5.302755",
+   "cur": "11.607502",
+   "change_pct": 118.9,
+   "waived": true,
+   "waiver": {
+    "reason": "技术交易系数为市场统计指数，历史单月波动天然较大；经数据复核确认非录入错误，保留原始值",
+    "approved_by": "data-review",
+    "approved_at": "2026-12-20"
+   }
+  }
+ ]
+}
