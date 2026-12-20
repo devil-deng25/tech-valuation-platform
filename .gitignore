@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+*.whl
+
+# Virtualenv / caches
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Runtime data（压测/本地库不入库；var/perf_ac05_result.json 需要留档，故不忽略整个 var/）
+var/*.db
+var/*.db-wal
+var/*.db-shm
+var/perf_ac05_*.db*
+*.log
+
+# Local env
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
+*.swp
