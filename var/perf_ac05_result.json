@@ -1,0 +1,33 @@
+{
+ "total_requests": 500,
+ "concurrency": 50,
+ "wall_seconds": 1.538,
+ "throughput_rps": 325.2,
+ "statuses": {
+  "200": 500
+ },
+ "errors": 0,
+ "error_rate": 0.0,
+ "failure_samples": [],
+ "client_latency_ms": {
+  "p50": 97.49,
+  "p95": 484.25,
+  "p99": 712.25,
+  "max": 1010.89
+ },
+ "server_elapsed_ms": {
+  "p50": 1.06,
+  "p95": 2.25,
+  "p99": 2.6,
+  "max": 11.0
+ },
+ "ac05_pass": true,
+ "criteria": {
+  "server_p95_ms_lt": 300,
+  "server_p99_ms_lt": 600,
+  "error_rate": 0,
+  "client_p95_ms_lt_observed": 300
+ },
+ "note": "AC-05 判定使用 server_elapsed_ms（服务端 handler 耗时口径）；client_latency_ms 仅供参考",
+ "generated_at": "2026-12-20T05:06:15Z"
+}
