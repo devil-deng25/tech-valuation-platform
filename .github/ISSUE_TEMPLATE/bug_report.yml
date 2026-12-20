@@ -1,0 +1,46 @@
+name: 计算错误 / Bug
+description: 测算结果不对、接口报错、数据异常
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        计算类问题请务必附上「输入 JSON + 期望值 + 实际值」，否则无法复现。
+  - type: textarea
+    id: input
+    attributes:
+      label: 输入（请求体 JSON）
+      description: POST /api/v1/evaluations/calc 的完整请求体
+      render: json
+    validations:
+      required: true
+  - type: input
+    id: expected
+    attributes:
+      label: 期望结果
+      placeholder: 例如 detail.eval_value = 1081.70（万元），或手算过程
+    validations:
+      required: true
+  - type: input
+    id: actual
+    attributes:
+      label: 实际结果
+      placeholder: 例如 detail.eval_value = 1093.67，warnings=[...]
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: 版本信息
+      description: 来自响应体或 /healthz
+      placeholder: engine_version=cost-2026.1, data_version=params-2026.07.2
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充说明
+      description: 日志、request_id、复现步骤、截图
+    validations:
+      required: false

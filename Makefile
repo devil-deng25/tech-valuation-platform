@@ -1,0 +1,52 @@
+.PHONY: help setup data test lint dq goldens api perf check docker clean
+PYTHON ?= .venv/bin/python
+PIP ?= .venv/bin/pip
+
+help:
+	@echo "make setup    创建 venv 并安装依赖（含开发依赖）"
+	@echo "make data     离线复现数据层：refresh_lpr → DQ → clean（不联网）"
+	@echo "make goldens  重生成黄金用例（数据版本变更后必须执行）"
+	@echo "make test     全量 pytest"
+	@echo "make lint     ruff 静态检查"
+	@echo "make dq       DQ 严格门禁（存在未豁免 high 级问题时失败）"
+	@echo "make perf     AC-05 压测（默认 500 次 / 50 并发）"
+	@echo "make check    lint + dq + test（CI 同款）"
+	@echo "make api      本地启动 API（http://127.0.0.1:8000/docs）"
+	@echo "make docker   构建并拉起容器（需 docker compose）"
+
+setup:
+	python3 -m venv .venv
+	$(PIP) install -q --upgrade pip
+	$(PIP) install -q -e packages/engine -e services/api
+	$(PIP) install -q "pytest>=8" "httpx>=0.27" "ruff>=0.6"
+
+data:
+	$(PYTHON) scripts/refresh_lpr.py
+	$(PYTHON) scripts/run_dq_pipeline.py --strict
+
+goldens:
+	$(PYTHON) scripts/generate_golden_cases.py
+
+test:
+	$(PYTHON) -m pytest -p no:warnings
+
+lint:
+	$(PYTHON) -m ruff check .
+
+dq:
+	$(PYTHON) scripts/run_dq_pipeline.py --strict
+
+perf:
+	$(PYTHON) scripts/perf_ac05.py --total 500 --concurrency 50 --workers 1
+
+check: lint data test
+	@echo "✅ lint + data + tests 全部通过"
+
+api:
+	PYTHONPATH=services/api $(PYTHON) -m uvicorn app.main:app --reload --port 8000
+
+docker:
+	docker compose up --build
+
+clean:
+	rm -rf .pytest_cache .ruff_cache **/__pycache__ var/*.db var/*.db-wal var/*.db-shm

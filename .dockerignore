@@ -1,0 +1,15 @@
+.venv
+.git
+.github
+.pytest_cache
+.ruff_cache
+**/__pycache__
+**/*.egg-info
+var
+data/raw
+tests
+scripts
+docs
+*.md
+.env
+.DS_Store
