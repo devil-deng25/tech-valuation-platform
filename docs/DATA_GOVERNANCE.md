@@ -71,9 +71,12 @@ make perf        # 4) AC-05 性能回归（可选，CI 也会跑）
 - [ ] CHANGELOG 写清「哪些月份变了、影响哪些测算」；
 - [ ] 黄金用例 diff 已人工抽查（至少覆盖影响月份前后的用例各 1 组）。
 
-## 7. 后续（Phase 2）
+## 7. Phase 2 已落地能力
 
-1. 定时 ETL 拉取 LPR / CPI 并落快照，替代人工触发；
-2. 参数发布走审批流（`param:publish` 权限已预留）+ 生效时间窗口，支持「双人复核」；
-3. 参数表迁移 PostgreSQL，DQ 结果入表并可回溯历史版本；
-4. 引入数据契约（schema + 断言）在 CI 中校验新旧版本兼容性。
+| 能力 | 落地位置 | 说明 |
+|---|---|---|
+| 定时 ETL | `.github/workflows/etl.yml`（每月 1 日 02:00 UTC）+ `make etl` | `refresh_lpr --fetch` 抓 LPR 公开报价落快照 → `run_dq_pipeline --strict` → `check_data_reproducible`；成功且有变化自动开 PR（等待人工复核 data_version / 黄金用例）；失败自动开 Issue（`etl,alert` 标签，同标题去重）+ 可选 Webhook 推送 |
+| 参数发布审批流 | `param_releases` 表 + `/api/v1/param-releases`（创建 / 列表 / 批准 / 驳回）+ `param_publish` 工具 | 双人复核：创建人不可自批（409 + 审计 denied + `SELF_APPROVAL_FORBIDDEN` 告警）；`draft → effective / rejected` 终态不可逆；创建 / 批准 / 驳回均写哈希链审计 |
+| PostgreSQL 存储 | `services/api/app/pg.py` + `db.connect()` 自动路由 + `VALUATION_DB_URL` | `postgresql://...` 时主库走 PG（psycopg 3），SQLite 仍为默认可零依赖运行；DDL/占位符/`INSERT OR IGNORE`/`lastrowid`/`BEGIN IMMEDIATE` 自动翻译；异常统一映射到 `sqlite3.OperationalError / IntegrityError` |
+| 提示注入防护 | `services/api/app/doc_extract.py` + `RF-L1-009-INJECTION` + `tests/test_prompt_injection.py` | 10 类注入话术检测 → 命中行剥离（neutralize），文档始终按不可信数据解析；命中即反思 High / escalate_human → 阻断，不产出评估与报告 |
+| 数据契约 | `data/clean/dq_issues.json` + `dq_waivers.json` + CI 数据门禁 | DQ 结果随数据落盘；CI 比较 golden / clean 的 `data_version` 防止漂移 |

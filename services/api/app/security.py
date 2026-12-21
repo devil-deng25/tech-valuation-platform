@@ -34,7 +34,10 @@ DEFAULT_TOKENS: dict[str, dict[str, str]] = {
     "dev-analyst2-token": {"user_id": "u_analyst2", "role": "analyst", "tenant_id": "t_demo", "display_name": "评估员乙"},
     "dev-reviewer-token": {"user_id": "u_reviewer", "role": "reviewer", "tenant_id": "t_demo", "display_name": "复核人"},
     "dev-admin-token": {"user_id": "u_admin", "role": "admin", "tenant_id": "t_demo", "display_name": "管理员"},
+    "dev-admin2-token": {"user_id": "u_admin2", "role": "admin", "tenant_id": "t_demo", "display_name": "管理员（第二复核人）"},
     "dev-viewer-token": {"user_id": "u_viewer", "role": "viewer", "tenant_id": "t_demo", "display_name": "只读用户"},
+    "dev-approver-token": {"user_id": "u_approver", "role": "approver", "tenant_id": "t_demo", "display_name": "批准人"},
+    "dev-auditor-token": {"user_id": "u_auditor", "role": "auditor", "tenant_id": "t_demo", "display_name": "审计员"},
     "dev-other-tenant-token": {"user_id": "u_other", "role": "analyst", "tenant_id": "t_other", "display_name": "他租户评估员"},
 }
 

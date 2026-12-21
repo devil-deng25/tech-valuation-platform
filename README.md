@@ -4,11 +4,11 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)](pyproject.toml)
 [![data_version](https://img.shields.io/badge/data_version-params--2026.07.2-informational.svg)](data/clean/params_clean.json)
-[![tests](https://img.shields.io/badge/tests-226%20passed-brightgreen.svg)](tests)
+[![tests](https://img.shields.io/badge/tests-312%20passed-brightgreen.svg)](tests)
 
 把「一个能算的网页」改造成「**算得对、可追溯、可审计、可服务化、可被 Agent 安全调用**」的评估平台。
 
-> 起点是一个 WorkBuddy 分享版单文件 HTML（《科技成果评估_成本法自动测算工具 v1.7》，内嵌 45KB JS + 硬编码参数表）。本仓库是把它工程化的落地实现：确定性计算内核 + 数据治理闭环 + FastAPI 服务 + 权限矩阵与安全告警 + 可验收的测试资产。
+> 起点是一个 WorkBuddy 分享版单文件 HTML（《科技成果评估_成本法自动测算工具 v1.7》，内嵌 45KB JS + 硬编码参数表）。本仓库是把它工程化的落地实现：确定性计算内核 + 数据治理闭环 + FastAPI 服务 + 权限矩阵与安全告警 + **LangGraph Agent 编排（Plan-and-Solve + ReAct）+ 反思硬门槛（L1 规则 + L2 交叉校验）+ 报告渲染与轻量前端** + 可验收的测试资产。
 
 ---
 
@@ -18,12 +18,16 @@
 |---|---|---|
 | 确定性计算引擎（纯函数 / 零 IO / 全程 `Decimal`） | `packages/engine/` | ✅ 覆盖 3 类取得方式 × 3 类定价目的 × 7 类成果 |
 | 数据治理闭环（ODS → 勘误 → DQ → Clean，带版本与血缘） | `scripts/`、`data/` | ✅ 质量状态 `passed`（9 条已复核豁免） |
-| API 服务（FastAPI，11 个端点，SQLite + 哈希链审计 + 幂等） | `services/api/` | ✅ |
-| 权限矩阵（42 条规则，四维：角色/权限/资源归属/状态，默认拒绝） | `services/api/app/policy.py` | ✅ 越权 100% 拒绝 + 审计 + 告警 |
+| API 服务（FastAPI，25 个端点，SQLite / **PostgreSQL 16** 双后端 + 哈希链审计 + 幂等） | `services/api/` | ✅ |
+| **Agent 编排**（LangGraph StateGraph：Plan-and-Solve → ReAct 工具调用 → 反思 → 报告） | `services/api/app/{orchestrator,planner,reflection,gateway,llm,doc_extract,reporting}.py` | ✅ 检查点续跑 + 熔断 + 工具鉴权/限流/超时 |
+| **反思机制**（L1 规则 + L2 交叉校验，High 一票否决，≤2 次重试后阻断转人工） | `services/api/app/reflection.py` | ✅ AC-03 **30/30 命中（100%）**，误报 1.59% |
+| **前端与报告**（静态 HTML/JS 由 FastAPI 托管 + Jinja2 报告渲染 + Playwright E2E） | `services/api/static/`、`services/api/app/reporting.py` | ✅ AC-06 **20/20 通过，E2E P95 155.8ms** |
+| **Phase 2 遗留**（定时 ETL、参数发布双人审批、PostgreSQL、提示注入防护） | `.github/workflows/etl.yml`、`param_releases`、`app/pg.py`、`doc_extract.py` | ✅ |
+| 权限矩阵（164 条矩阵规则，四维：角色/权限/资源归属/状态，默认拒绝；含 Agent/报告/工具权限） | `services/api/app/policy.py` | ✅ 越权 100% 拒绝 + 审计 + 告警 |
 | 黄金用例（AC-01） | `tests/golden/cases.json` | ✅ **67/67 对齐**（含中间量与步骤） |
 | 性能验收（AC-05） | `scripts/perf_ac05.py` | ✅ 服务端 **P95 = 2.25ms**（阈值 300ms） |
-| 故障注入与降级（AC-02） | `services/api/app/faults.py`、`services/api/app/errors.py`、`scripts/ac02_fault_injection.py` | ✅ **23 类 ×3 次 = 69 次全部按预期降级** |
-| 自动化测试 | `packages/engine/tests/`、`services/api/tests/`、`tests/` | ✅ **226 项全绿** |
+| 故障注入与降级（AC-02） | `services/api/app/faults.py`、`services/api/app/errors.py`、`scripts/ac02_fault_injection.py` | ✅ **30 类 ×3 次 = 90 次全部按预期降级**（进程级 21 类 + 数据源/DQ 9 类） |
+| 自动化测试 | `packages/engine/tests/`、`services/api/tests/`、`tests/` | ✅ **312 项全绿**（PG 集成 3 项在配置 `VALUATION_TEST_PG_DSN` 时执行） |
 | CI / 容器化 / 一键脚本 | `.github/workflows/ci.yml`、`Dockerfile`、`Makefile` | ✅ |
 
 ---
@@ -51,6 +55,18 @@ curl -s localhost:8000/api/v1/evaluations/calc \
 # "1081.700642"   → 评估值 1081.70 万元
 ```
 
+走一遍 Agent 全流程（规划 → 工具调用 → 反思 → 报告，浏览器打开 `http://127.0.0.1:8000/ui/` 也可操作）：
+
+```bash
+curl -s localhost:8000/api/v1/agent/runs \
+  -H 'Authorization: Bearer dev-analyst-token' -H 'Content-Type: application/json' \
+  -d '{"input":{"name":"某固态电池正极材料技术","achievement_type":"发明专利","acquisition_way":"自主研发",
+       "transaction_purpose":"转让实施一次性定价","base_date":"2026-07","apply_date":"2024-05",
+       "start_date":"2023-03","end_date":"2025-10","life_years":20,
+       "rd_expense":"560","material_cost":"40","travel_cost":"20","other_cost":"20",
+       "staff_total":"260","items_count":4,"implementation_times":4}}' | jq '{run_id,status,report_id,run}'
+```
+
 容器部署（生产必须注入 Token，否则**按设计拒绝启动**）：
 
 ```bash
@@ -76,22 +92,28 @@ valuation-platform/
 │       ├── patent_fees.py           # 年费分段累进（表驱动）+ 专利规费
 │       └── calculator.py            # 主流程：成本法 / 委外 + 定价 + steps + warnings
 ├── services/api/                    # FastAPI 服务（valuation-api）
-│   └── app/{main,security,policy,alerts,faults,errors,db,config}.py
+│   ├── app/{main,security,policy,alerts,faults,errors,db,config,pg}.py
+│   ├── app/{orchestrator,planner,gateway,reflection,llm,doc_extract,reporting}.py
+│   └── static/                      # 轻量前端（HTML/JS，由 FastAPI 托管于 /ui/）
 ├── scripts/
 │   ├── extract_legacy_data.py       # 旧 HTML → data/raw/legacy_params_v1.7.json
 │   ├── refresh_lpr.py               # LPR 勘误 + 上游重试/快照校验/降级（权威快照，可离线复现）
 │   ├── run_dq_pipeline.py           # DQ 六类规则 + 豁免 + --strict 发布门禁 → data/clean/
 │   ├── check_data_reproducible.py   # 数据层可复现语义校验（忽略时间戳）
 │   ├── generate_golden_cases.py     # 独立参考实现 → 67 组黄金用例
-│   ├── ac02_fault_injection.py      # AC-02 进程级故障演练（14 类 ×3 次，含 SIGKILL）
+│   ├── ac02_fault_injection.py      # AC-02 进程级故障演练（21 类 ×3 次，含 SIGKILL / Agent 崩溃续跑）
+│   ├── ac03_catalog.py              # AC-03 10 类注入错误 ×3 变体目录 + 补丁栈
+│   ├── ac03_reflection.py           # AC-03 反思命中率演练（30 例 + 误报率检查）
+│   ├── e2e_ac06.py                  # AC-06 Playwright 端到端（真实 uvicorn + Chromium）
 │   └── perf_ac05.py                 # AC-05 压测（自带 uvicorn 起停）
 ├── data/
 │   ├── raw/                         # ODS：旧版原始参数 + LPR 权威快照 + 勘误后参数
 │   ├── quality/dq_waivers.json      # 已复核豁免清单（每条带理由与审批人）
 │   └── clean/                       # 引擎唯一消费层（params_clean.json + dq_issues.json）
-├── tests/                           # 黄金用例 + DQ 用例 + 数据源韧性用例
-├── docs/                            # ARCHITECTURE / DATA_GOVERNANCE / API / AC02_FAULT_INJECTION
-├── var/                             # 验收留档：perf_ac05_result.json / ac02_result.json
+├── tests/                           # 黄金用例 + DQ + 数据源韧性 + Agent 编排 + AC-03 + 提示注入
+├── docs/                            # ARCHITECTURE / DATA_GOVERNANCE / API / AC02 / AC03 / AC06
+├── var/                             # 验收留档：perf / ac02 / ac03 / ac06 结果 JSON
+├── .github/workflows/               # ci.yml（test/perf/ac02/ac03/ac06/postgres/docker）+ etl.yml（月度 ETL）
 └── Dockerfile · docker-compose.yml · Makefile · LICENSE
 ```
 
@@ -120,7 +142,7 @@ valuation-platform/
 | 参数与公式硬编码、无版本 | `ENGINE_VERSION=cost-2026.1` + `data_version=params-2026.07.2` 写入结果与审计 |
 | 年限可超法定上限；`period`/`usedYears` 无防护 | 按类型校验上限（发明 20 / 实用新型 10 / 外观 15）；超寿命封顶 `decay=1.00` + `ASSET_OVER_LIFE` |
 | 内置 LPR 表 3 个月错值 | 用东财公开报价勘误（见 4.3），升 `data_version` 并留快照 |
-| localStorage 仅存 100 条、JSONP 直连东财 | 服务端 SQLite 持久化 + 离线数据流水线（Phase 2 接定时 ETL 与发布审批） |
+| localStorage 仅存 100 条、JSONP 直连东财 | 服务端 SQLite / PostgreSQL 持久化 + 定时 ETL（每月抓取快照 → DQ 门禁 → PR）+ 参数发布双人审批流 |
 
 ### 4.3 数据治理：勘误可追溯，阈值经校准
 
@@ -147,7 +169,7 @@ data/clean/dq_issues.json           问题明细（含 waived 标记）
 | 机制 | 说明 |
 |---|---|
 | 认证 | Bearer Token → `Principal(user_id, tenant_id, role)`；`VALUATION_ENV=prod` 下禁用演示 Token，缺失 `VALUATION_TOKENS` 即启动失败 |
-| 授权 | `policy.POLICY_MATRIX` 42 条规则，四维匹配，**默认拒绝**；越权 → 403 + 审计 `outcome=denied` + `SECURITY_ALERT` |
+| 授权 | `policy.POLICY_MATRIX` 164 条矩阵规则（v0.3.0 为 42 条，v0.4.0 扩展 agent / report / tool / approve 权限），四维匹配，**默认拒绝**；越权 → 403 + 审计 `outcome=denied` + `SECURITY_ALERT` |
 | 隔离 | 跨租户 404（掩蔽存在性）；同租户非本人 analyst 403 |
 | 审计 | `audit_log` 用 `prev_hash → entry_hash` SHA-256 链，`GET /api/v1/audit-logs` 直接返回链校验结果 |
 | 幂等 | `Idempotency-Key` + 请求体规范化哈希；同键同体回放（`X-Idempotent-Replay`），同键异体 409 |
@@ -161,7 +183,9 @@ data/clean/dq_issues.json           问题明细（含 waived 标记）
 故障注入是**可开关、不可带上线**的（`VALUATION_FAULTS` 仅 dev/staging/CI；`VALUATION_ENV=prod` 下设置即拒绝启动）。
 
 ```bash
-make ac02     # 真实进程级演练：14 类 × 3 次，产出 var/ac02_result.json
+make ac02     # 真实进程级演练：21 类 × 3 次，产出 var/ac02_result.json
+make ac03     # 反思演练：10 类 ×3 变体 30 例 + 误报率检查，产出 var/ac03_result.json
+make ac06     # Playwright E2E：20 次真实浏览器提交，产出 var/ac06_result.json
 ```
 
 | 契约 | 实现 |
@@ -174,8 +198,53 @@ make ac02     # 真实进程级演练：14 类 × 3 次，产出 var/ac02_result
 | 上游数据源韧性 | 3 次尝试、指数退避 + 抖动、429 遵守 `Retry-After`、非 JSON 视为瞬时故障；快照校验（空/缺月/缺字段/越界）拒绝覆盖；失败降级沿用既有快照 |
 | DQ 发布门禁 | `--strict` 下存在未豁免 high 问题 → 只落 `dq_issues.json`，**不覆盖** `params_clean.json`，退出码 1 |
 | 启动 fail-fast | 参数文件损坏 → 进程直接退出；prod 下注入开关 → 直接退出 |
+| LLM 降级 | 外部 LLM 超时 / 5xx / 非法 JSON → 模板规划回退（`plan_version=2`）+ `LLM_FALLBACK` 告警，run 继续成功；全局熔断器 5 次失败/60s → open 120s |
+| OCR 失败 | `ocr_fail` → `RF-L1-009-OCR` High / escalate_human 阻断，不产出评估与报告 |
+| 报告渲染超时 | `report_slow_ms` + `VALUATION_TOOL_TIMEOUT_MS` → `RF-GATE-TIMEOUT` 阻断出报告，但已完成的评估记录保留（`ev_id` 不丢） |
+| 对象存储失败 | 报告落库后写对象存储失败 → 写 outbox（`report_upload`）→ 下次渲染/启动期 `drain_outbox` 补偿；超 3 次进 dead-letter（`GET /api/v1/outbox`、`/api/v1/dead-letters`） |
+| Agent 进程崩溃 | `agent_crash_step:3` 真 `os._exit(9)` → 重启后由 SQLite 检查点恢复，`POST /agent/runs/{id}/resume` 续跑成功，不重复计算、不重复落评估 |
 
-演练结果（`var/ac02_result.json`）：**进程级 14 类 × 3 次 = 42 次全部 PASS**（含 `SIGKILL` 重启恢复、重复提交 10 次幂等、审计不可写回滚、DB 写锁/IO、超预算）、**数据源/DQ 9 类 × 3 次全部 PASS**。逐类清单、断言与「规划 12 类 vs 本仓库 23 类」的逐项对照见 [docs/AC02_FAULT_INJECTION.md](docs/AC02_FAULT_INJECTION.md)。
+演练结果（`var/ac02_result.json`）：**进程级 21 类 × 3 次 = 63 次全部 PASS**（含 `SIGKILL` 重启恢复、Agent 第 3 步硬杀断点续跑、LLM 三种降级、OCR 失败、报告渲染超时、对象存储 outbox 补偿）、**数据源/DQ 9 类 × 3 次全部 PASS**。逐类清单、断言与「规划 12 类 vs 本仓库 30 类」的逐项对照见 [docs/AC02_FAULT_INJECTION.md](docs/AC02_FAULT_INJECTION.md)。
+
+### 4.6 Agent 编排：Plan-and-Solve + ReAct（LangGraph）
+
+```
+POST /api/v1/agent/runs
+   │
+   ▼
+┌──────────── LangGraph StateGraph（SQLite checkpointer，可断点续跑） ───────────┐
+│  planner ──► executor ──► critic/reflect ──► report ──► END                  │
+│    │            │               │                                             │
+│  规则/LLM      ReAct 循环        L1 规则 + L2 交叉校验                          │
+│  出计划        Thought→Action     High 一票否决；可重试 ≤2 次                    │
+│               →Observation      仍失败 → blocked + escalate_human               │
+└───────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Plan-and-Solve**：先产出结构化计划（步骤 + 工具 + 参数），再逐步执行；任一步失败或反思不通过可回到规划；LLM 不可用自动回退到确定性模板计划（`plan_version=2`），保证无外部依赖也能跑通。
+- **ReAct**：每一步由 `executor` 以「思考（thought）→ 行动（tool）→ 观察（observation）」循环推进，全部步骤落库（`run_steps`），`GET /agent/runs/{id}` 可逐步回放。
+- **工具网关**（`gateway.py`）：所有工具调用统一经过「鉴权（actor 角色 × 工具权限）→ 限流（滑动窗口，默认 120/60s）→ 幂等/幂等键 → 超时（长工具受 `VALUATION_TOOL_TIMEOUT_MS` 约束）→ 审计（`tool-calls` 端点）」。
+- **工具清单**：`input_validate`、`param_query`、`doc_extract`（含提示注入防护）、`eval_create`、`report_render`、`param_publish`。
+- **检查点续跑**：`langgraph-checkpoint-sqlite` 持久化每一步状态；进程被 `SIGKILL` 后 `POST /agent/runs/{id}/resume` 从未完成步骤继续，已成功的工具调用不会重复执行。
+- **可观测**：每步记录 `phase_ms`、工具耗时、`thought`；`GET /agent/runs/{id}` 返回 `summary + detail.{steps,reflections,plan_snapshots,report}`。
+
+### 4.7 反思机制：L1 规则 + L2 交叉校验（AC-03）
+
+| 层 | 规则示例 | 说明 |
+|---|---|---|
+| **L1 规则（硬门槛）** | `RF-L1-002-STAFF/BOOK/REPLACE/PROFIT`、`RF-L1-004-MAGNITUDE/RATIO`、`RF-L1-005-MISSING`、`RF-L1-007-FEE`、`RF-L1-008-DATE/LIFE/SHARE/INPUT/NAN`、`RF-L1-009-CONFIDENCE/OCR/VOUCHER/INJECTION`、`RF-L1-010-STALE` | 确定性校验：量级、比例、缺失、费率、日期/寿命、份额、置信度、凭证/OCR、参数时效 |
+| **L2 交叉校验** | `RF-L2-001-CROSS` | 输入/抽取/测算三方之间的交叉一致性（如费用明细求和与总额、账面成本与明细、评估值区间） |
+| **闸门** | `RF-GATE-RATE`、`RF-GATE-TIMEOUT` | 限流/超时等运行时闸门，命中同样阻断并留痕 |
+| **动作** | `block`（1 次即可）/ `retry`（≤2 次）/ `escalate_human` | 仅 `severity=low/info` 可放行；**任一 High 即不可出具报告** |
+
+- 阻断时：`report_id=null`、`report_download_url=null`、不落评估记录；`reflection_log` 记录 `rule_id / severity / action / issue / resolved=false`，并可经 `GET /api/v1/agent/runs/{id}` 的 `detail.reflections` 查证。
+- **AC-03 实测**：10 类注入错误 × 3 变体 = **30/30 命中（100%）**；67 组正常黄金用例误报 **1/63 = 1.59%**（G60 `STAFF_COST_MISMATCH`，属已知口径假设告警，上限 5%）。详情见 [docs/AC03_REFLECTION.md](docs/AC03_REFLECTION.md)。
+
+### 4.8 前端与报告渲染（AC-06）
+
+- **前端**：`services/api/static/`（原生 HTML/JS，无构建步骤），由 FastAPI 直接托管于 `/ui/`；表单 → 提交 Agent run → 实时展示步骤表/反思结果/评估值与定价 → 下载报告；阻断态显示规则号并隐藏下载链接。
+- **报告**：Jinja2 服务端渲染自包含 HTML（内联样式，无外部资源），落 `reports` 表 + 对象存储摘要（`X-Report-Sha256`、`X-Report-Status`）；对象存储失败时由 outbox 补偿。
+- **E2E 实测**（`scripts/e2e_ac06.py`，真实 uvicorn 子进程 + Playwright Chromium，20 轮纯表单+报告渲染路径）：**20/20 通过**，E2E **P50 106.6ms / P95 155.8ms / max 303.7ms**（阈值 60s，纯表单内控目标 10s）；浏览器侧 UI P50 67.2ms / P95 101.9ms；阻断路径（基准月 2026-12）正确返回 `blocked` + `RF-L1-010-STALE` 且隐藏下载。详见 [docs/AC06_E2E.md](docs/AC06_E2E.md)。
 
 ---
 
@@ -184,11 +253,11 @@ make ac02     # 真实进程级演练：14 类 × 3 次，产出 var/ac02_result
 | 编号 | 门槛 | 状态 | 证据 |
 |---|---|---|---|
 | AC-01 | 黄金用例 100% 对齐（评估值 + 定价 + 全部中间步骤） | ✅ **达成** | 67 组（`tests/golden/cases.json`），覆盖 7 类成果 × 3 类取得方式 × 3 类定价目的 × 8 个基准月 × 年费分段 4–13 年 × 规费附加 × 超寿命 × 过期参数；参考实现与引擎**互为独立**（不复用引擎代码） |
-| AC-02 | 故障注入 100% 按预期降级（≥10 类 ×3 次） | ✅ **达成（当前适用范围）** | **23 类 × 3 次 = 69 次全部按预期降级**：进程级 14 类（`scripts/ac02_fault_injection.py`，含 `SIGKILL` 重启、10 次重复提交幂等、审计不可写 fail-closed、DB 写锁/IO、超预算 504、告警挂起）+ 数据源/DQ 9 类（超时重试退避抖动、5xx、429 `Retry-After`、非 JSON、缺月/schema 拒绝覆盖、降级沿用旧快照、DQ `--strict` 拦截发布）；逐类证据 `var/ac02_result.json` 与 [docs/AC02_FAULT_INJECTION.md](docs/AC02_FAULT_INJECTION.md)。**规划清单中 LLM/OCR/对象存储/报告渲染/Agent 检查点 5 类依赖尚未建设的层，不计入通过** |
-| AC-03 | 反思拦截 10 类注入错误 100% 命中 | ⏳ 未开始 | Phase 3：Agent 编排层 L1/L2/L3；本层已提供错误码与 `warnings` 作 L1 底座 |
-| AC-04 | 越权 100% 拒绝并告警（矩阵 ≥30 条） | ✅ **达成** | 42 条声明式规则（角色 × 权限 × 资源 × 归属 × 状态，默认拒绝）+ 越权审计 + 告警落库/日志/Webhook；用例覆盖 4 角色 × 10 权限 + 跨租户 + 状态维度 |
+| AC-02 | 故障注入 100% 按预期降级（≥10 类 ×3 次） | ✅ **达成** | **30 类 × 3 次 = 90 次全部按预期降级**：进程级 21 类（`scripts/ac02_fault_injection.py`，含 Agent 层 LLM 超时/5xx/非法 JSON 模板回退、OCR 失败、报告渲染超时、对象存储 outbox 补偿、Agent 第 3 步 `os._exit(9)` 断点续跑、`SIGKILL` 重启、10 次重复提交幂等、审计 fail-closed、DB 写锁/IO、超预算 504、告警挂起）+ 数据源/DQ 9 类（超时重试退避抖动、5xx、429 `Retry-After`、非 JSON、缺月/schema 拒绝覆盖、降级沿用旧快照、DQ `--strict` 拦截发布）；逐类证据 `var/ac02_result.json` 与 [docs/AC02_FAULT_INJECTION.md](docs/AC02_FAULT_INJECTION.md) |
+| AC-03 | 反思拦截 10 类注入错误 100% 命中 | ✅ **达成** | 10 类 × 3 变体 = **30/30 命中（100%）**，全部 High + `blocked` + `reflection_log` 留痕 + 无评估/报告；误报 **1/63 = 1.59%**（≤5%）；证据 `var/ac03_result.json`、[docs/AC03_REFLECTION.md](docs/AC03_REFLECTION.md) |
+| AC-04 | 越权 100% 拒绝并告警（矩阵 ≥30 条） | ✅ **达成** | 164 条声明式矩阵规则（角色 × 权限 × 资源 × 归属 × 状态，默认拒绝）+ 越权审计 + 告警落库/日志/Webhook；用例覆盖 4 角色 × 10 权限 + 跨租户 + 状态维度；工具网关层另有逐工具鉴权 + 参数发布自批 409 + `SELF_APPROVAL_FORBIDDEN` 告警 |
 | AC-05 | 单次计算 P95 < 300ms、P99 < 600ms、错误率 0% | ✅ **达成** | 50 并发 × 500 次：500/500 `200`，错误率 0%，服务端 **P50 1.06 / P95 2.25 / P99 2.60 / max 11.0 ms**（口径：处理器入口→响应体就绪，含计算+落库+序列化）；留档 `var/perf_ac05_result.json` |
-| AC-06 | 端到端 < 60s P95 | ⏳ 未开始 | Phase 4：前端表单 + 报告渲染 + Playwright E2E |
+| AC-06 | 端到端 < 60s P95 | ✅ **达成** | 真实浏览器 → FastAPI → LangGraph → 渲染报告 → 下载：**20/20 通过，E2E P50 106.6 / P95 155.8 / max 303.7 ms**（阈值 60s，纯表单目标 10s）；报告 `X-Report-Sha256` 校验通过；阻断路径正确；证据 `var/ac06_result.json`、[docs/AC06_E2E.md](docs/AC06_E2E.md) |
 
 > 计时口径已固定：`calc_ms` 只含引擎计算，`elapsed_ms` 才是 AC-05 的服务端口径。旧版曾误把 0.14ms 的纯计算当端到端指标，已纠正。同次客户端往返 P95 484ms 受压测客户端自身开销影响，仅作参考。
 
@@ -208,20 +277,23 @@ make ac02     # 真实进程级演练：14 类 × 3 次，产出 var/ac02_result
 | 阶段 | 内容 | 交付 |
 |---|---|---|
 | Phase 0-1（已完成） | 确定性内核、数据流水线、API 底座、黄金用例、压测、权限矩阵 + 告警 | AC-01 / AC-04 / AC-05 |
-| Phase 2 | 故障注入与降级已在 Phase 1 落地（AC-02）；剩余：定时 ETL、参数发布审批流、PostgreSQL 迁移，以及 LLM/OCR/对象存储/报告渲染层的故障场景（随 Phase 3-4 补齐） | AC-02（已达成）/ AC-03 |
-| Phase 3 | Agent 编排（Plan-and-Solve + ReAct）、工具网关（鉴权/限流/幂等/超时/审计）、反思 L1/L2/L3 | AC-03 |
-| Phase 4 | 前端表单 + 报告渲染 + Playwright E2E | AC-06 |
+| Phase 1+（已完成） | 故障注入与降级：进程级 21 类 + 数据源/DQ 9 类，×3 次 | AC-02 |
+| Phase 2（已完成） | 定时 ETL（`.github/workflows/etl.yml` + `make etl`）、参数发布双人审批流、PostgreSQL 16 适配（`VALUATION_DB_URL`）、提示注入防护（10 类） | Phase 2 遗留 |
+| Phase 3（已完成） | Agent 编排（LangGraph：Plan-and-Solve + ReAct）、工具网关（鉴权/限流/幂等/超时/审计）、反思 L1+L2（L3 LLM 复核为可选增强） | AC-03 |
+| Phase 4（已完成） | 轻量静态前端（FastAPI 托管 `/ui/`）+ Jinja2 报告渲染 + 对象存储/outbox + Playwright E2E | AC-06 |
+| 后续可选 | LLM 语义反思 L3、PDF 报告导出、文档 OCR 抽取适配器（已留接口 `doc_extract`）、OIDC/SSO、数据契约增量 | — |
 
 ---
 
 ## 8. 已知限制（诚实声明）
 
-1. **AC-03 / AC-06 未实现**：当前是「确定性内核 + 数据治理 + 安全服务化底座 + 故障降级」，不是完整企业级平台；AC-02 的 5 类规划场景（LLM/OCR/对象存储/报告渲染/Agent 检查点）因对应层尚未建设而暂不适用，在 Phase 3-4 补齐。
-2. **两个模型假设沿用旧版口径**（为保持 100% 回归对齐，已作为 medium 告警显式提示）：① 「申请项数」同时作权利要求附加费与优先权费；② 软件著作权/自主开发的新技术/其他 沿用非发明专利费率表。业务确认后可拆字段并升模型版本。
-3. **2019-08 之前的 LPR 为旧版简化的统一基准利率口径**（4.85%），已标注 `benchmark_note`，未按历史分段还原。
-4. **演示 Token 与 SQLite 仅适用于本地/CI**：生产需注入 Token、迁移 PostgreSQL、开启 TLS。
-5. **无前端与报告渲染**：当前交付形态是 JSON API（`/docs` 提供交互式文档）。
-6. **参数表来源**：原始参数表从公开分享版单文件 HTML 抽取，仅用于工程演示与算法回归；原始 HTML 未随仓库分发，其版权归原作者。**本仓库不构成任何资产评估或投资建议**（见 [LICENSE](LICENSE) 末尾提示）。
+1. **反思为 L1 规则 + L2 交叉校验（硬门槛），L3 LLM 复核为可选增强未启用**：确定性、可回归、无误判漂移，但语义级「看似合理实则荒谬」的注入依赖规则覆盖；新增规则须同步 `scripts/ac03_catalog.py` 与回归测试。
+2. **文档抽取默认走启发式适配器**（不依赖外部 OCR/LLM）；配置 `VALUATION_LLM_*` 后可接外部模型，但任何抽取结果都必须过反思 High 门槛，抽取不确认时置信度 0.6 并保留原文。
+3. **外部 LLM 仅用于规划与抽取，不参与数值计算**：计算永远由确定性内核完成；LLM 故障自动模板回退，不影响出数口径。
+4. **两个模型假设沿用旧版口径**（为保持 100% 回归对齐，已作为 medium 告警显式提示）：① 「申请项数」同时作权利要求附加费与优先权费；② 软件著作权/自主开发的新技术/其他 沿用非发明专利费率表。业务确认后可拆字段并升模型版本。
+5. **2019-08 之前的 LPR 为旧版简化的统一基准利率口径**（4.85%），已标注 `benchmark_note`，未按历史分段还原。
+6. **演示 Token、SQLite 与静态目录存储仅适用于本地/CI**：生产需注入 Token、设置 `VALUATION_DB_URL` 走 PostgreSQL、对象存储替换为 S3/OSS、开启 TLS。
+7. **参数表来源**：原始参数表从公开分享版单文件 HTML 抽取，仅用于工程演示与算法回归；原始 HTML 未随仓库分发，其版权归原作者。**本仓库不构成任何资产评估或投资建议**（见 [LICENSE](LICENSE) 末尾提示）。
 
 ---
 

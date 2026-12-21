@@ -97,6 +97,19 @@ curl -s http://127.0.0.1:8000/api/v1/evaluations/calc \
 | GET | `/api/v1/audit-logs` | `audit:read` | 审计日志 + 哈希链校验 |
 | GET | `/api/v1/dq/issues` | `dq:read` | 数据质量问题（可按 severity 过滤） |
 | GET | `/api/v1/alerts` | `alert:read` | 安全告警（越权、跨租户等） |
+| POST | `/api/v1/agent/runs` | `agent:run`（analyst / reviewer / admin） | 提交 Agent 全流程（校验 → 规划 → 工具调用 → 反思 → 评估 → 报告）；可带 `doc_text` 走文档抽取；阻断时 `status=blocked` 且无 `report_id` |
+| GET | `/api/v1/agent/runs` | `agent:read:own` / `agent:read:tenant` | 当前租户的 Agent 运行列表（analyst 仅自己） |
+| GET | `/api/v1/agent/runs/{run_id}` | `agent:read:own` / `agent:read:tenant` | 运行详情：`summary` + `detail.{steps, reflections, plan_snapshots, report}`；跨租户 404 |
+| POST | `/api/v1/agent/runs/{run_id}/resume` | `agent:run`（仅运行发起人） | 从最近检查点续跑（进程崩溃后恢复）；非 `running/failed` 状态 409 |
+| GET | `/api/v1/reports/{report_id}/download` | `report:read:own` / `report:read`（归属校验） | 下载 HTML 报告；响应头 `X-Report-Sha256`、`X-Report-Status`；阻断/未生成 404 |
+| GET | `/api/v1/tool-calls` | `tool_call:read` | 工具调用审计流水（actor / tool / args 摘要 / outcome / 耗时）；analyst 403 |
+| POST | `/api/v1/param-releases` | `param:publish` | 创建参数发布单（`draft`）；写审计 `param.release.create` |
+| GET | `/api/v1/param-releases` | `param:query` | 发布单列表 |
+| POST | `/api/v1/param-releases/{id}/approve` | `param:approve` | 批准发布单；**创建人不可自批（409 `SELF_APPROVAL_FORBIDDEN` + 审计 denied + 告警）**；达到双人复核后 `effective`；终态 409 |
+| POST | `/api/v1/param-releases/{id}/reject` | `param:approve` | 驳回发布单（终态，不可再批准） |
+| GET | `/api/v1/outbox` | `audit:read`（可选 `?status=pending|done|dead`） | 事务外补偿队列（如报告对象存储上传失败重试） |
+| GET | `/api/v1/dead-letters` | `audit:read` | 超过最大重试次数（默认 3）的补偿任务死信列表 |
+| GET | `/` | 免认证 | 302 → `/ui/`（轻量前端，静态资源由 FastAPI 托管） |
 
 ## 5. 错误码与状态映射
 
@@ -139,11 +152,11 @@ curl -s http://127.0.0.1:8000/api/v1/evaluations/calc \
 VALUATION_FAULTS="db_locked::1;calc_slow_ms:800:1" VALUATION_CALC_BUDGET_MS=300 PYTHONPATH=services/api .venv/bin/python -m uvicorn app.main:app --port 8000
 ```
 
-- 语法 `kind[:value][:count]`，`count` 缺省 `always`；支持 `params_io`、`db_locked`、`db_io`、`audit_fail`、`idem_fail`、`alert_hang`、`calc_slow_ms`；
+- 语法 `kind[:value][:count]`，`count` 缺省 `always`（一次性故障写 `kind::1`，不要写成 `kind:1`——后者表示 value=1、无限次）；支持 `params_io`、`db_locked`、`db_io`、`audit_fail`、`idem_fail`、`alert_hang`、`calc_slow_ms`、`tool_slow_ms`、`report_fail`、`report_slow_ms`、`ocr_fail`、`llm_timeout`、`llm_5xx`、`llm_bad_json`、`agent_crash_step`、`object_store_fail`；
 - `VALUATION_ENV=prod` 下设置 `VALUATION_FAULTS` → 进程拒绝启动；
 - 启用时 `/healthz` 会多返回一个 `faults` 字段便于确认注入状态（非生产且启用时才出现）。
 
-## 7. 权限矩阵（42 条规则，默认拒绝）
+## 7. 权限矩阵（164 条矩阵规则，默认拒绝）
 
 | 权限 | analyst | reviewer | admin | viewer |
 |---|:--:|:--:|:--:|:--:|
@@ -157,8 +170,52 @@ VALUATION_FAULTS="db_locked::1;calc_slow_ms:800:1" VALUATION_CALC_BUDGET_MS=300 
 | `alert:read` | ❌ | ✅ | ✅ | ❌ |
 | `param:query` | ✅ | ✅ | ✅ | ❌ |
 | `param:publish` | ❌ | ❌ | ✅ | ❌ |
+| `param:approve` | ❌ | ❌ | ✅ | ❌ |
+| `agent:run` / `agent:read:own` / `report:read:own` | ✅ | ❌ | ✅ | `agent:read:own` ✅ / `report:read:own` ✅ |
+| `agent:read:tenant` / `report:read` / `tool_call:read` | ❌ | ✅ | ✅ | ❌ |
+| `tool:*`（网关鉴权，逐工具声明） | 见 `policy.TOOL_PERMISSIONS` | ✅ 只读工具 | ✅ 全部 | ❌ |
 
 状态维度补充规则：`eval:review` 对 `confirmed` 状态显式 `deny`（reviewer / admin 各 1 条），防止重复确认。
+
+## 7.1 Agent 编排接口
+
+```bash
+# 提交一次 Agent 全流程（纯表单路径）
+curl -s localhost:8000/api/v1/agent/runs \
+  -H 'Authorization: Bearer dev-analyst-token' -H 'Content-Type: application/json' \
+  -d '{"input": { /* 同 /evaluations/calc 的输入体 */ }}' | jq '{run_id, status, eval_value, report_id}'
+
+# 查步骤/反思/报告；续跑崩溃的 run
+curl -s localhost:8000/api/v1/agent/runs/$RUN_ID -H 'Authorization: Bearer dev-analyst-token'
+curl -s -X POST localhost:8000/api/v1/agent/runs/$RUN_ID/resume -H 'Authorization: Bearer dev-analyst-token'
+```
+
+响应要点：
+
+| 字段 | 说明 |
+|---|---|
+| `status` | `succeeded` / `blocked` / `failed` / `running` |
+| `eval_value` | 成功时的评估值（万元，字符串 Decimal）；阻断时为 `null` |
+| `report_id` / `report_download_url` | 成功时给出；阻断时均为 `null` |
+| `error` | 失败/阻断原因摘要（如反思规则命中说明） |
+| `detail.steps[]` | 每步 `seq / tool / thought / status(ok|error|skipped) / latency_ms / phase_ms` |
+| `detail.reflections[]` | `round / rule_id / severity / action / issue / resolved` |
+| `detail.report` | `report_id / sha256 / object_store`（`stored` 或 `pending_outbox`） |
+
+可选 `doc_text`（≤20000 字）走文档抽取：命中 10 类提示注入话术 → 反思 `RF-L1-009-INJECTION` High → `blocked`，不产出评估与报告（详见 `tests/test_prompt_injection.py`）。
+
+## 7.2 参数发布审批流
+
+- 状态机：`draft` →（两位不同 `param:approve` 主体批准）→ `effective`；`draft` → `reject` → `rejected`（终态）。
+- 创建人自批 → `409 {"error": {"code": "SELF_APPROVAL_FORBIDDEN"}}` + 审计 `outcome=denied` + `SELF_APPROVAL_FORBIDDEN` 告警。
+- 审计动作：`param.release.create`、`param.release.approve`、`param.release.reject`（失败记 `denied`）；Agent 工具 `param_publish` 同样经网关鉴权并审计 `tool.param_publish`。
+- 参数生效需走 `scripts/refresh_lpr.py → run_dq_pipeline.py --strict` 产出新 `data_version`（定时任务 `.github/workflows/etl.yml` 每月自动开 PR）。
+
+## 7.3 PostgreSQL 后端
+
+- 设置 `VALUATION_DB_URL=postgresql://user:pass@host:5432/db` 即切到 PostgreSQL（需 `pip install -e "services/api[postgres]"`），未设置时默认 SQLite。
+- 适配层 `services/api/app/pg.py` 负责：`?` → `%s`、`AUTOINCREMENT` → `BIGSERIAL`、`INSERT OR IGNORE` → `ON CONFLICT DO NOTHING`、INSERT 自动 `RETURNING id`、`BEGIN IMMEDIATE` → `BEGIN`、异常映射到 `sqlite3.OperationalError / IntegrityError`；业务层与 SQLite 完全一致。
+- 集成验证：`VALUATION_TEST_PG_DSN=postgresql:///valuation_test pytest services/api/tests/test_pg_adapter.py`（CI `postgres` job 使用 PG 16 service）。
 
 ## 8. 健康检查与探针
 

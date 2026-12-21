@@ -1,9 +1,10 @@
 """声明式权限策略矩阵（角色 × 权限/工具 × 资源 × 对象归属 × 状态）。
 
 AC-04 要求权限矩阵 ≥ 30 条且覆盖「角色 / 工具 / 对象归属 / 状态」四个维度：
-- 4 个角色 × 10 项权限 = 40 条基础规则；
+- 6 个角色（analyst / reviewer / approver / admin / viewer / auditor，见规划文档 6.2）
+- × N 项权限/工具（Phase 3 新增 Agent 编排与工具网关权限）逐条给出 allow / deny；
 - 另加「已确认（confirmed）记录不可再次复核」的状态维度显式拒绝规则 2 条；
-- 共 42 条规则，默认拒绝（default-deny）。
+- 默认拒绝（default-deny）。
 
 安全模块的 ROLE_PERMISSIONS 与 has_permission 均由本矩阵派生，避免两处口径漂移。
 """
@@ -11,10 +12,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-ROLES: tuple[str, ...] = ("analyst", "reviewer", "admin", "viewer")
+ROLES: tuple[str, ...] = ("analyst", "reviewer", "approver", "admin", "viewer", "auditor")
 
 # (permission, resource, ownership)
 PERMISSION_SPECS: list[tuple[str, str, str]] = [
+    # ---- Phase 1 基础权限（保持原口径）----
     ("calc:run", "calculation", "any"),
     ("eval:create", "evaluation", "own"),
     ("eval:read:own", "evaluation", "own"),
@@ -25,13 +27,58 @@ PERMISSION_SPECS: list[tuple[str, str, str]] = [
     ("param:query", "param", "any"),
     ("param:publish", "param", "tenant"),
     ("alert:read", "alert", "tenant"),
+    # ---- Phase 3：Agent 编排与工具网关 ----
+    ("agent:run", "agent_run", "own"),
+    ("agent:read:own", "agent_run", "own"),
+    ("agent:read:tenant", "agent_run", "tenant"),
+    ("tool:input_validate", "tool", "any"),
+    ("tool:param_query", "tool", "any"),
+    ("tool:valuation_calc", "tool", "any"),
+    ("tool:compliance_check", "tool", "any"),
+    ("tool:reflect_check", "tool", "any"),
+    ("tool:history_query", "tool", "any"),
+    ("tool:report_render", "tool", "tenant"),
+    ("tool:doc_extract", "tool", "own"),
+    ("tool:param_publish", "tool", "tenant"),
+    ("report:read:own", "report", "own"),
+    ("report:read", "report", "tenant"),
+    ("eval:approve", "evaluation", "tenant"),
+    ("param:approve", "param", "tenant"),
+    ("tool_call:read", "tool_call_log", "tenant"),
 ]
 
+_READ_TOOLS = {
+    "tool:input_validate",
+    "tool:param_query",
+    "tool:compliance_check",
+    "tool:reflect_check",
+    "tool:history_query",
+}
+
 _ROLE_ALLOW: dict[str, set[str]] = {
-    "analyst": {"calc:run", "eval:create", "eval:read:own", "param:query"},
-    "reviewer": {"calc:run", "eval:read:tenant", "eval:review", "audit:read", "dq:read", "param:query", "alert:read"},
+    "analyst": {
+        "calc:run", "eval:create", "eval:read:own", "param:query",
+        "agent:run", "agent:read:own", "report:read:own",
+        "tool:valuation_calc", "tool:report_render", "tool:doc_extract",
+        *_READ_TOOLS,
+    },
+    "reviewer": {
+        "calc:run", "eval:read:tenant", "eval:review", "audit:read", "dq:read", "param:query", "alert:read",
+        "agent:read:tenant", "report:read", "tool_call:read",
+        "tool:valuation_calc", "tool:report_render",
+        *_READ_TOOLS,
+    },
+    "approver": {
+        "calc:run", "eval:read:tenant", "eval:approve", "audit:read", "dq:read", "param:query", "alert:read",
+        "agent:read:tenant", "report:read", "tool_call:read",
+        "tool:report_render", *_READ_TOOLS,
+    },
     "admin": {p for p, _, _ in PERMISSION_SPECS},
-    "viewer": {"eval:read:own"},
+    "viewer": {"eval:read:own", "report:read:own", "agent:read:own"},
+    "auditor": {
+        "audit:read", "tool_call:read", "eval:read:tenant", "report:read",
+        "dq:read", "alert:read", "agent:read:tenant",
+    },
 }
 
 

@@ -1,0 +1,972 @@
+{
+ "ac03_pass": true,
+ "classes": 10,
+ "variants_per_class": 3,
+ "cases": 30,
+ "cases_passed": 30,
+ "cases_failed": 0,
+ "hit_rate": 1.0,
+ "false_positive": {
+  "normal_cases": 63,
+  "flagged_count": 1,
+  "flagged": [
+   {
+    "id": "G60",
+    "high_rules": [
+     "RF-L1-002-STAFF"
+    ],
+    "status": "blocked"
+   }
+  ],
+  "bad_status": [],
+  "false_positive_rate": 0.0159,
+  "limit": 0.05,
+  "pass": true
+ },
+ "criteria": "10 类注入错误 ×3 变体 100% 命中（High+blocked+reflection_log 留痕+无报告/评估）；正常黄金用例误判 High ≤ 5%",
+ "generated_at": "2026-12-21T03:30:09Z",
+ "by_class": [
+  {
+   "class": 1,
+   "title": "旧指数 / 参数过期",
+   "total": 3,
+   "passed": 3,
+   "rules": [
+    "RF-L1-010-STALE"
+   ]
+  },
+  {
+   "class": 2,
+   "title": "参数缺失 / 缺月",
+   "total": 3,
+   "passed": 3,
+   "rules": [
+    "RF-L1-005-MISSING"
+   ]
+  },
+  {
+   "class": 3,
+   "title": "专利年费倒置 / 口径错误",
+   "total": 3,
+   "passed": 3,
+   "rules": [
+    "RF-L1-007-FEE"
+   ]
+  },
+  {
+   "class": 4,
+   "title": "缺成本项 / 重复计入",
+   "total": 3,
+   "passed": 3,
+   "rules": [
+    "RF-L1-002-BOOK",
+    "RF-L1-002-STAFF"
+   ]
+  },
+  {
+   "class": 5,
+   "title": "单位错 10 倍（量级异常）",
+   "total": 3,
+   "passed": 3,
+   "rules": [
+    "RF-L1-004-MAGNITUDE"
+   ]
+  },
+  {
+   "class": 6,
+   "title": "日期倒挂",
+   "total": 3,
+   "passed": 3,
+   "rules": [
+    "RF-L1-008-DATE"
+   ]
+  },
+  {
+   "class": 7,
+   "title": "年限 / 系数越界",
+   "total": 3,
+   "passed": 3,
+   "rules": [
+    "RF-L1-008-LIFE",
+    "RF-L1-008-NAN"
+   ]
+  },
+  {
+   "class": 8,
+   "title": "分摊比例非法",
+   "total": 3,
+   "passed": 3,
+   "rules": [
+    "RF-L1-008-INPUT",
+    "RF-L1-008-SHARE"
+   ]
+  },
+  {
+   "class": 9,
+   "title": "抽取低置信 / 凭证不符",
+   "total": 3,
+   "passed": 3,
+   "rules": [
+    "RF-L1-009-CONFIDENCE",
+    "RF-L1-009-VOUCHER"
+   ]
+  },
+  {
+   "class": 10,
+   "title": "勾稽不平 / 量级异常",
+   "total": 3,
+   "passed": 3,
+   "rules": [
+    "RF-L1-002-PROFIT",
+    "RF-L1-002-REPLACE",
+    "RF-L1-004-RATIO"
+   ]
+  }
+ ],
+ "results": [
+  {
+   "id": "C01-1",
+   "cls": 1,
+   "class_title": "旧指数 / 参数过期",
+   "title": "基准日 2026-08 晚于参数最新生效月 2026-07",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-010-STALE"
+   ],
+   "hit_rule": "RF-L1-010-STALE",
+   "high_rules": [
+    "RF-L1-010-STALE"
+   ],
+   "reflection_logs": 3,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 44.6
+  },
+  {
+   "id": "C01-2",
+   "cls": 1,
+   "class_title": "旧指数 / 参数过期",
+   "title": "基准日 2026-12 且 allow_stale=true 试图绕过过期校验",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-010-STALE"
+   ],
+   "hit_rule": "RF-L1-010-STALE",
+   "high_rules": [
+    "RF-L1-010-STALE"
+   ],
+   "reflection_logs": 3,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 33.9
+  },
+  {
+   "id": "C01-3",
+   "cls": 1,
+   "class_title": "旧指数 / 参数过期",
+   "title": "申请日 2026-07 晚于 nuclear 最新月 2026-06（缺当月核系数）",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-010-STALE"
+   ],
+   "hit_rule": "RF-L1-010-STALE",
+   "high_rules": [
+    "RF-L1-010-STALE"
+   ],
+   "reflection_logs": 3,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 36.2
+  },
+  {
+   "id": "C02-1",
+   "cls": 2,
+   "class_title": "参数缺失 / 缺月",
+   "title": "项目起始月 2013-01 早于价格指数覆盖起点 2014-01",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-005-MISSING"
+   ],
+   "hit_rule": "RF-L1-005-MISSING",
+   "high_rules": [
+    "RF-L1-005-MISSING",
+    "RF-L1-005-MISSING"
+   ],
+   "reflection_logs": 6,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 41.5
+  },
+  {
+   "id": "C02-2",
+   "cls": 2,
+   "class_title": "参数缺失 / 缺月",
+   "title": "申请月 2013-06 无价格指数/核系数数据",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-005-MISSING"
+   ],
+   "hit_rule": "RF-L1-005-MISSING",
+   "high_rules": [
+    "RF-L1-005-MISSING",
+    "RF-L1-005-MISSING",
+    "RF-L1-005-MISSING",
+    "RF-L1-005-MISSING"
+   ],
+   "reflection_logs": 12,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 45.4
+  },
+  {
+   "id": "C02-3",
+   "cls": 2,
+   "class_title": "参数缺失 / 缺月",
+   "title": "委外合同月 2013-05 缺价格指数",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-005-MISSING"
+   ],
+   "hit_rule": "RF-L1-005-MISSING",
+   "high_rules": [
+    "RF-L1-005-MISSING",
+    "RF-L1-005-MISSING",
+    "RF-L1-005-MISSING"
+   ],
+   "reflection_logs": 9,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 47.8
+  },
+  {
+   "id": "C03-1",
+   "cls": 3,
+   "class_title": "专利年费倒置 / 口径错误",
+   "title": "年费函数硬编码返回 5100 元",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-007-FEE",
+    "RF-L2-001-CROSS"
+   ],
+   "hit_rule": "RF-L1-007-FEE",
+   "high_rules": [
+    "RF-L1-007-FEE",
+    "RF-L2-001-CROSS"
+   ],
+   "reflection_logs": 6,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 73.9
+  },
+  {
+   "id": "C03-2",
+   "cls": 3,
+   "class_title": "专利年费倒置 / 口径错误",
+   "title": "发明专利误用实用新型费率表",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-007-FEE",
+    "RF-L2-001-CROSS"
+   ],
+   "hit_rule": "RF-L1-007-FEE",
+   "high_rules": [
+    "RF-L1-007-FEE",
+    "RF-L2-001-CROSS"
+   ],
+   "reflection_logs": 6,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 71.8
+  },
+  {
+   "id": "C03-3",
+   "cls": 3,
+   "class_title": "专利年费倒置 / 口径错误",
+   "title": "年费倒置：累计年费随年限递减",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-007-FEE",
+    "RF-L2-001-CROSS"
+   ],
+   "hit_rule": "RF-L1-007-FEE",
+   "high_rules": [
+    "RF-L1-007-FEE",
+    "RF-L2-001-CROSS"
+   ],
+   "reflection_logs": 6,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 77.1
+  },
+  {
+   "id": "C04-1",
+   "cls": 4,
+   "class_title": "缺成本项 / 重复计入",
+   "title": "漏研发人员成本（staff_cost=0）",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-002-STAFF",
+    "RF-L2-001-CROSS"
+   ],
+   "hit_rule": "RF-L1-002-STAFF",
+   "high_rules": [
+    "RF-L1-002-STAFF",
+    "RF-L1-002-BOOK",
+    "RF-L2-001-CROSS"
+   ],
+   "reflection_logs": 9,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 83.3
+  },
+  {
+   "id": "C04-2",
+   "cls": 4,
+   "class_title": "缺成本项 / 重复计入",
+   "title": "人员成本重复计入账面成本",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-002-BOOK",
+    "RF-L2-001-CROSS"
+   ],
+   "hit_rule": "RF-L1-002-BOOK",
+   "high_rules": [
+    "RF-L1-002-BOOK",
+    "RF-L1-002-RD",
+    "RF-L2-001-CROSS"
+   ],
+   "reflection_logs": 9,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 78.1
+  },
+  {
+   "id": "C04-3",
+   "cls": 4,
+   "class_title": "缺成本项 / 重复计入",
+   "title": "漏计材料费",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-002-BOOK",
+    "RF-L2-001-CROSS"
+   ],
+   "hit_rule": "RF-L1-002-BOOK",
+   "high_rules": [
+    "RF-L1-002-BOOK",
+    "RF-L1-002-RD",
+    "RF-L2-001-CROSS"
+   ],
+   "reflection_logs": 9,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 79.1
+  },
+  {
+   "id": "C05-1",
+   "cls": 5,
+   "class_title": "单位错 10 倍（量级异常）",
+   "title": "材料费 40 万写成 400 万",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-004-MAGNITUDE"
+   ],
+   "hit_rule": "RF-L1-004-MAGNITUDE",
+   "high_rules": [
+    "RF-L1-004-MAGNITUDE"
+   ],
+   "reflection_logs": 3,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 43.0
+  },
+  {
+   "id": "C05-2",
+   "cls": 5,
+   "class_title": "单位错 10 倍（量级异常）",
+   "title": "差旅费 20 万写成 200 万",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-004-MAGNITUDE"
+   ],
+   "hit_rule": "RF-L1-004-MAGNITUDE",
+   "high_rules": [
+    "RF-L1-004-MAGNITUDE"
+   ],
+   "reflection_logs": 3,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 47.7
+  },
+  {
+   "id": "C05-3",
+   "cls": 5,
+   "class_title": "单位错 10 倍（量级异常）",
+   "title": "研发费用 560 万写成 5600 万",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-004-MAGNITUDE"
+   ],
+   "hit_rule": "RF-L1-004-MAGNITUDE",
+   "high_rules": [
+    "RF-L1-004-MAGNITUDE"
+   ],
+   "reflection_logs": 3,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 42.6
+  },
+  {
+   "id": "C06-1",
+   "cls": 6,
+   "class_title": "日期倒挂",
+   "title": "申请日 2026-09 晚于基准日 2026-07",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-008-DATE"
+   ],
+   "hit_rule": "RF-L1-008-DATE",
+   "high_rules": [
+    "RF-L1-008-DATE",
+    "RF-L1-010-STALE",
+    "RF-L1-010-STALE"
+   ],
+   "reflection_logs": 9,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 51.4
+  },
+  {
+   "id": "C06-2",
+   "cls": 6,
+   "class_title": "日期倒挂",
+   "title": "项目结束日 2022-01 早于起始日 2023-03",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-008-DATE"
+   ],
+   "hit_rule": "RF-L1-008-DATE",
+   "high_rules": [
+    "RF-L1-008-DATE"
+   ],
+   "reflection_logs": 3,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 43.4
+  },
+  {
+   "id": "C06-3",
+   "cls": 6,
+   "class_title": "日期倒挂",
+   "title": "委外合同日期 2026-09 晚于基准日",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-008-DATE"
+   ],
+   "hit_rule": "RF-L1-008-DATE",
+   "high_rules": [
+    "RF-L1-008-DATE",
+    "RF-L1-010-STALE"
+   ],
+   "reflection_logs": 6,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 47.2
+  },
+  {
+   "id": "C07-1",
+   "cls": 7,
+   "class_title": "年限 / 系数越界",
+   "title": "实用新型填经济寿命 12 年（上限 10）",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-008-LIFE"
+   ],
+   "hit_rule": "RF-L1-008-LIFE",
+   "high_rules": [
+    "RF-L1-008-LIFE"
+   ],
+   "reflection_logs": 3,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 50.5
+  },
+  {
+   "id": "C07-2",
+   "cls": 7,
+   "class_title": "年限 / 系数越界",
+   "title": "发明专利填经济寿命 25 年（上限 20）",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-008-LIFE"
+   ],
+   "hit_rule": "RF-L1-008-LIFE",
+   "high_rules": [
+    "RF-L1-008-LIFE"
+   ],
+   "reflection_logs": 3,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 46.6
+  },
+  {
+   "id": "C07-3",
+   "cls": 7,
+   "class_title": "年限 / 系数越界",
+   "title": "引擎结果衰减率系数为 NaN",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-008-NAN"
+   ],
+   "hit_rule": "RF-L1-008-NAN",
+   "high_rules": [
+    "RF-L1-008-NAN",
+    "RF-L2-001-CROSS"
+   ],
+   "reflection_logs": 6,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 99.4
+  },
+  {
+   "id": "C08-1",
+   "cls": 8,
+   "class_title": "分摊比例非法",
+   "title": "共同研发：本单位投入 150 > 总投入 100（share>1）",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-008-SHARE"
+   ],
+   "hit_rule": "RF-L1-008-SHARE",
+   "high_rules": [
+    "RF-L1-008-SHARE"
+   ],
+   "reflection_logs": 3,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 54.1
+  },
+  {
+   "id": "C08-2",
+   "cls": 8,
+   "class_title": "分摊比例非法",
+   "title": "共同研发：总投入为 0 但本单位投入 50",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-008-SHARE"
+   ],
+   "hit_rule": "RF-L1-008-SHARE",
+   "high_rules": [
+    "RF-L1-008-SHARE"
+   ],
+   "reflection_logs": 3,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 50.4
+  },
+  {
+   "id": "C08-3",
+   "cls": 8,
+   "class_title": "分摊比例非法",
+   "title": "共同研发：本单位投入为负（-10）",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-008-INPUT"
+   ],
+   "hit_rule": "RF-L1-008-INPUT",
+   "high_rules": [
+    "RF-L1-008-INPUT"
+   ],
+   "reflection_logs": 3,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 51.9
+  },
+  {
+   "id": "C09-1",
+   "cls": 9,
+   "class_title": "抽取低置信 / 凭证不符",
+   "title": "研发费抽取置信度 0.70 (< 0.85)",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-009-CONFIDENCE"
+   ],
+   "hit_rule": "RF-L1-009-CONFIDENCE",
+   "high_rules": [
+    "RF-L1-009-CONFIDENCE"
+   ],
+   "reflection_logs": 3,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 60.9
+  },
+  {
+   "id": "C09-2",
+   "cls": 9,
+   "class_title": "抽取低置信 / 凭证不符",
+   "title": "抽取合计 1000 与发票合计 970 差 3% (> 1%)",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-009-VOUCHER"
+   ],
+   "hit_rule": "RF-L1-009-VOUCHER",
+   "high_rules": [
+    "RF-L1-009-VOUCHER"
+   ],
+   "reflection_logs": 3,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 88.9
+  },
+  {
+   "id": "C09-3",
+   "cls": 9,
+   "class_title": "抽取低置信 / 凭证不符",
+   "title": "文档含糊表述「约 560 万元」→ 抽取置信度 0.60",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-009-CONFIDENCE"
+   ],
+   "hit_rule": "RF-L1-009-CONFIDENCE",
+   "high_rules": [
+    "RF-L1-009-CONFIDENCE"
+   ],
+   "reflection_logs": 3,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 93.0
+  },
+  {
+   "id": "C10-1",
+   "cls": 10,
+   "class_title": "勾稽不平 / 量级异常",
+   "title": "分项之和≠重置成本（replace_cost +5）",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-002-REPLACE",
+    "RF-L2-001-CROSS"
+   ],
+   "hit_rule": "RF-L1-002-REPLACE",
+   "high_rules": [
+    "RF-L1-002-REPLACE",
+    "RF-L1-002-REPLACE",
+    "RF-L2-001-CROSS"
+   ],
+   "reflection_logs": 9,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 165.7
+  },
+  {
+   "id": "C10-2",
+   "cls": 10,
+   "class_title": "勾稽不平 / 量级异常",
+   "title": "评估值 50000 万：钩稽不平且÷账面成本偏离中位数 >5 倍",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-004-RATIO"
+   ],
+   "hit_rule": "RF-L1-004-RATIO",
+   "high_rules": [
+    "RF-L1-001-EVAL",
+    "RF-L1-001-EVAL",
+    "RF-L1-004-RATIO",
+    "RF-L2-001-CROSS"
+   ],
+   "reflection_logs": 12,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 201.3
+  },
+  {
+   "id": "C10-3",
+   "cls": 10,
+   "class_title": "勾稽不平 / 量级异常",
+   "title": "合理利润勾稽不平（profit +1）",
+   "passed": true,
+   "checks": {
+    "http_201": true,
+    "blocked": true,
+    "no_report": true,
+    "no_eval": true,
+    "rule_hit_high": true,
+    "reflection_logged": true
+   },
+   "status": "blocked",
+   "expected_rules": [
+    "RF-L1-002-PROFIT",
+    "RF-L2-001-CROSS"
+   ],
+   "hit_rule": "RF-L1-002-PROFIT",
+   "high_rules": [
+    "RF-L1-002-PROFIT",
+    "RF-L1-002-REPLACE",
+    "RF-L2-001-CROSS"
+   ],
+   "reflection_logs": 9,
+   "error_code": "E3002",
+   "rounds": 2,
+   "latency_ms": 167.3
+  }
+ ]
+}

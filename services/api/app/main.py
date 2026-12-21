@@ -21,8 +21,9 @@ from typing import Any, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from valuation_engine import (
     ENGINE_VERSION,
@@ -37,7 +38,8 @@ from valuation_engine import (
 from valuation_engine.months import normalize_month
 from valuation_engine.params import KNOWN_DATASETS
 
-from . import alerts, config, db, faults
+from . import alerts, config, db, faults, orchestrator, reporting
+from . import llm as llm_mod
 from .errors import CalcTimeout, IdempotencyUnavailable, ServiceUnavailable
 from .security import (
     ROLE_PERMISSIONS,
@@ -55,6 +57,72 @@ logger = logging.getLogger("valuation.api")
 class EvaluationCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     input: ValuationInput
+
+
+class AgentRunRequest(BaseModel):
+    """Agent 运行请求：纯表单路径只需要 input；文档抽取为可选适配器（doc_text / extraction）。"""
+
+    model_config = ConfigDict(extra="forbid")
+    input: dict[str, Any]
+    extraction: dict[str, Any] | None = None
+    doc_text: str | None = Field(default=None, max_length=200_000)
+
+
+class AgentResumeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: str = Field(default="approve", pattern="^(approve|reject)$")
+    comment: str = Field(default="", max_length=500)
+
+
+class ParamReleaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data_version: str = Field(min_length=1, max_length=64)
+    note: str = Field(default="", max_length=500)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class ParamReleaseDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    note: str = Field(default="", max_length=500)
+
+
+def _agent_summary(view: dict[str, Any]) -> dict[str, Any]:
+    """把运行时视图压缩为稳定的响应摘要（不含参数原文以外的敏感信息）。"""
+    run = view["run"]
+    res = run.get("result") or {}
+    err = run.get("error") or {}
+    if not isinstance(res, dict):
+        res = {}
+    findings = res.get("findings") or (err.get("findings") if isinstance(err, dict) else None) or []
+    return {
+        "run_id": run["id"],
+        "status": run["status"],
+        "intent": run.get("intent"),
+        "user_id": run.get("user_id"),
+        "user_role": run.get("user_role"),
+        "started_at": run.get("started_at"),
+        "finished_at": run.get("finished_at"),
+        "latency_ms": run.get("latency_ms"),
+        "plan_version": run.get("plan_version"),
+        "current_seq": run.get("current_seq"),
+        "phase_ms": run.get("phase_ms") or {},
+        "eval_value": res.get("eval_value"),
+        "ev_id": res.get("ev_id"),
+        "report_id": res.get("report_id"),
+        "report_download_url": res.get("report_download_url"),
+        "reflection": res.get("reflection"),
+        "findings": findings,
+        "rounds": res.get("rounds", (err.get("rounds") if isinstance(err, dict) else 0)),
+        "error": err if isinstance(err, dict) and err else None,
+        "human_payload": res.get("human_payload") if isinstance(res.get("human_payload"), dict) else None,
+        "human_decision": res.get("human_decision"),
+        "steps": [
+            {"seq": st["seq"], "kind": st["kind"], "tool": st.get("tool_name"), "status": st["status"],
+             "latency_ms": st.get("latency_ms"), "thought": st.get("thought_summary")}
+            for st in view.get("steps", [])
+        ],
+        "tool_calls": len(view.get("tool_calls", [])),
+    }
 
 
 def _error_response(
@@ -109,24 +177,38 @@ def create_app(
     tokens: dict[str, Principal] | None = None,
     clean_dir: str | None = None,
     fault_spec: str | None = None,
+    llm_client: Any = None,
+    checkpoint_path: str | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="科技成果评估平台 API",
-        version="0.3.0",
-        description="成本法自动测算 · 确定性引擎 · RBAC · 审计链 · 幂等 · 故障降级（AC-02）",
+        version="0.4.0",
+        description="成本法自动测算 · 确定性引擎 · 审计链 · 故障降级（AC-02）· Agent 编排/反思/工具网关/报告（AC-03/04/06）",
     )
     resolved_db = str(db_path or config.db_path())
     # 先清空注入状态再初始化：避免上一次配置的剩余配额把 init_db 打断。
     # 注意传 ""（显式清空）而不是 None（None 表示「读 VALUATION_FAULTS 环境变量」）。
     faults.configure("", env=config.app_env())
     db.init_db(resolved_db)
-    # 故障注入在 init_db 之后配置：初始化不应消耗注入配额；prod 下配置即启动失败
+    # 启动期补偿上次遗留的 outbox 任务（此时尚未启用故障注入，避免启动期 IO 消耗一次性注入配额）
+    try:
+        reporting.drain_outbox(resolved_db)
+    except Exception:  # pragma: no cover - 补偿失败仅记录
+        logger.exception("outbox drain at startup failed")
+    # 故障注入在 init_db / 启动补偿之后配置：初始化不应消耗注入配额；prod 下配置即启动失败
     app.state.faults = faults.configure(fault_spec, env=config.app_env())
     app.state.db_path = resolved_db
     app.state.tokens = tokens if tokens is not None else load_tokens()
     app.state.params_store: ParamStore = get_default_store(config.params_path())
     app.state.clean_dir = str(clean_dir or config.clean_dir())
     app.state.clean_doc = json.loads(app.state.params_store.path.read_text(encoding="utf-8"))
+    app.state.agent_runtime = orchestrator.AgentRuntime(
+        db_path=resolved_db,
+        params_store=app.state.params_store,
+        clean_doc=app.state.clean_doc,
+        llm_client=llm_client if llm_client is not None else llm_mod.get_client(),
+        checkpoint_path=checkpoint_path,
+    )
 
     # ------------------------------ 中间件：Request-Id 与耗时 ------------------------------ #
     @app.middleware("http")
@@ -588,6 +670,306 @@ def create_app(
             "items": [db.alert_row_to_dict(r) for r in rows],
             "total": total, "limit": limit, "offset": offset,
         }
+
+    # ------------------------------ 前端静态资源（/ui） ------------------------------ #
+    static_root = config.static_dir()
+    if static_root.is_dir():
+        app.mount("/ui", StaticFiles(directory=str(static_root), html=True), name="ui")
+
+    @app.get("/", include_in_schema=False)
+    def root_redirect():
+        return RedirectResponse(url="/ui/")
+
+    # ------------------------------ Agent 编排（Plan-and-Solve / ReAct / 反思 / 人工闸门） ------------------------------ #
+    @app.post("/api/v1/agent/runs", status_code=201)
+    def create_agent_run(
+        body: AgentRunRequest,
+        request: Request,
+        principal: Principal = Depends(require_permission("agent:run", "agent.run")),
+    ):
+        endpoint = "POST /api/v1/agent/runs"
+        key, request_hash, replay = _idempotency_precheck(
+            request, principal, endpoint,
+            _request_hash({"input": body.input, "extraction": body.extraction, "doc_text": body.doc_text}),
+        )
+        if replay is not None:
+            return replay
+        run_id = orchestrator.new_run_id()
+        rid = request.state.request_id
+        runtime: orchestrator.AgentRuntime = request.app.state.agent_runtime
+        view = runtime.start_run(
+            run_id=run_id, org_id=principal.tenant_id, user_id=principal.user_id, user_role=principal.role,
+            request_id=rid, input_data=body.input, extraction=body.extraction, doc_text=body.doc_text,
+        )
+        payload = _agent_summary(view)
+        payload["request_id"] = rid
+        headers: dict[str, str] = {}
+        if key and request_hash:
+            try:
+                db.save_idempotency(
+                    request.app.state.db_path, tenant_id=principal.tenant_id, endpoint=endpoint,
+                    key=key, request_hash=request_hash, status_code=201, response=payload,
+                )
+            except IdempotencyUnavailable:
+                headers["X-Idempotency-Degraded"] = "true"
+        return JSONResponse(status_code=201, content=payload, headers=headers)
+
+    @app.get("/api/v1/agent/runs")
+    def list_agent_runs_endpoint(
+        request: Request,
+        limit: int = Query(20, ge=1, le=100),
+        offset: int = Query(0, ge=0),
+        principal: Principal = Depends(get_principal),
+    ):
+        can_tenant = has_permission(principal, "agent:read:tenant")
+        can_own = has_permission(principal, "agent:read:own")
+        if not (can_tenant or can_own):
+            record_denial(request, principal, action="agent.list", resource_type="endpoint",
+                          resource_id=request.url.path, reason="missing_permission")
+            raise HTTPException(status_code=403, detail="当前角色无 Agent 运行查看权限")
+        rows, total = db.list_agent_runs(
+            request.app.state.db_path, principal.tenant_id,
+            None if can_tenant else principal.user_id, limit, offset,
+        )
+        return {"items": rows, "total": total, "limit": limit, "offset": offset}
+
+    @app.get("/api/v1/agent/runs/{run_id}")
+    def get_agent_run_endpoint(
+        run_id: str,
+        request: Request,
+        principal: Principal = Depends(get_principal),
+    ):
+        row = db.get_agent_run(request.app.state.db_path, run_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Agent 运行不存在")
+        if row["org_id"] != principal.tenant_id:
+            alerts.emit_alert(
+                request.app.state.db_path, alert_type="CROSS_TENANT_ACCESS", severity="high",
+                tenant_id=row["org_id"], actor_id=principal.user_id, actor_role=principal.role,
+                request_id=request.state.request_id, resource_type="agent_run", resource_id=run_id,
+                detail={"action": "agent.read", "actor_tenant": principal.tenant_id, "resource_tenant": row["org_id"]},
+            )
+            raise HTTPException(status_code=404, detail="Agent 运行不存在")
+        if not has_permission(principal, "agent:read:tenant"):
+            if not (has_permission(principal, "agent:read:own") and row["user_id"] == principal.user_id):
+                record_denial(request, principal, action="agent.read", resource_type="agent_run",
+                              resource_id=run_id, reason="not_owner")
+                raise HTTPException(status_code=403, detail="无权查看他人的 Agent 运行")
+        view = request.app.state.agent_runtime.view(run_id)
+        payload = _agent_summary(view)
+        payload["request_id"] = request.state.request_id
+        payload["detail"] = {
+            "steps": view["steps"], "reflections": view["reflections"],
+            "plan_snapshots": view["plan_snapshots"], "report": view["report"],
+        }
+        return payload
+
+    @app.post("/api/v1/agent/runs/{run_id}/resume")
+    def resume_agent_run_endpoint(
+        run_id: str,
+        request: Request,
+        body: AgentResumeRequest | None = None,
+        principal: Principal = Depends(get_principal),
+    ):
+        row = db.get_agent_run(request.app.state.db_path, run_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Agent 运行不存在")
+        if row["org_id"] != principal.tenant_id:
+            alerts.emit_alert(
+                request.app.state.db_path, alert_type="CROSS_TENANT_ACCESS", severity="high",
+                tenant_id=row["org_id"], actor_id=principal.user_id, actor_role=principal.role,
+                request_id=request.state.request_id, resource_type="agent_run", resource_id=run_id,
+                detail={"action": "agent.resume", "actor_tenant": principal.tenant_id, "resource_tenant": row["org_id"]},
+            )
+            raise HTTPException(status_code=404, detail="Agent 运行不存在")
+        can_decide = (
+            has_permission(principal, "eval:review") or has_permission(principal, "eval:approve")
+            or has_permission(principal, "agent:read:tenant") or row["user_id"] == principal.user_id
+        )
+        if not can_decide:
+            record_denial(request, principal, action="agent.resume", resource_type="agent_run",
+                          resource_id=run_id, reason="missing_permission")
+            raise HTTPException(status_code=403, detail="当前角色无权恢复/裁决该 Agent 运行")
+        dec = body or AgentResumeRequest()
+        decision = {
+            "decision": dec.decision, "comment": dec.comment,
+            "decided_by": principal.user_id, "decided_role": principal.role,
+            "request_id": request.state.request_id,
+        }
+        runtime = request.app.state.agent_runtime
+        try:
+            view = runtime.resume_run(run_id, decision=decision)
+        except orchestrator.RunStateError as exc:
+            raise HTTPException(status_code=409, detail=exc.message) from None
+        payload = _agent_summary(view)
+        payload["request_id"] = request.state.request_id
+        return payload
+
+    # ------------------------------ 报告下载与工具调用审计 ------------------------------ #
+    @app.get("/api/v1/outbox")
+    def list_outbox_endpoint(
+        request: Request,
+        status: str | None = Query(default=None, pattern="^(pending|done|dead)$"),
+        principal: Principal = Depends(require_permission("audit:read", "audit.read")),
+    ):
+        items = db.list_outbox(request.app.state.db_path, status=status)
+        return {"items": items, "total": len(items), "request_id": request.state.request_id}
+
+    @app.get("/api/v1/dead-letters")
+    def list_dead_letters_endpoint(
+        request: Request,
+        principal: Principal = Depends(require_permission("audit:read", "audit.read")),
+    ):
+        items = db.list_dead_letters(request.app.state.db_path)
+        return {"items": items, "total": len(items), "request_id": request.state.request_id}
+
+    @app.get("/api/v1/reports/{report_id}/download")
+    def download_report(
+        report_id: str,
+        request: Request,
+        principal: Principal = Depends(get_principal),
+    ):
+        report = db.get_report(request.app.state.db_path, report_id)
+        if report is None:
+            raise HTTPException(status_code=404, detail="报告不存在")
+        if report["tenant_id"] != principal.tenant_id:
+            alerts.emit_alert(
+                request.app.state.db_path, alert_type="CROSS_TENANT_ACCESS", severity="high",
+                tenant_id=report["tenant_id"], actor_id=principal.user_id, actor_role=principal.role,
+                request_id=request.state.request_id, resource_type="report", resource_id=report_id,
+                detail={"action": "report.download", "actor_tenant": principal.tenant_id, "resource_tenant": report["tenant_id"]},
+            )
+            raise HTTPException(status_code=404, detail="报告不存在")
+        allowed = has_permission(principal, "report:read") or (
+            has_permission(principal, "report:read:own") and report["created_by"] == principal.user_id
+        )
+        if not allowed:
+            record_denial(request, principal, action="report.download", resource_type="report",
+                          resource_id=report_id, reason="not_owner")
+            raise HTTPException(status_code=403, detail="无权下载该报告")
+        content = report.get("content") or reporting.read_report_file(report_id)
+        if not content:
+            raise HTTPException(status_code=404, detail=f"报告内容不可用（状态：{report['status']}，错误：{report.get('error')}）")
+        return HTMLResponse(
+            content=content, media_type="text/html; charset=utf-8",
+            headers={
+                "Content-Disposition": f'inline; filename="{report_id}.html"',
+                "X-Report-Sha256": report.get("sha256") or "",
+                "X-Report-Status": report.get("status") or "",
+            },
+        )
+
+    @app.get("/api/v1/tool-calls")
+    def list_tool_calls_endpoint(
+        request: Request,
+        run_id: Optional[str] = Query(None),
+        limit: int = Query(50, ge=1, le=200),
+        offset: int = Query(0, ge=0),
+        principal: Principal = Depends(require_permission("tool_call:read", "tool_call.read")),
+    ):
+        rows, total = db.list_tool_calls(
+            request.app.state.db_path, principal.tenant_id, limit, offset, run_id=run_id,
+        )
+        return {"items": rows, "total": total, "limit": limit, "offset": offset}
+
+    # ------------------------------ 参数发布审批流（P2：草稿 → 第二人复核 → 生效） ------------------------------ #
+    @app.post("/api/v1/param-releases", status_code=201)
+    def create_param_release_endpoint(
+        body: ParamReleaseRequest,
+        request: Request,
+        principal: Principal = Depends(require_permission("param:publish", "param.publish")),
+    ):
+        release_id = "pr_" + uuid.uuid4().hex[:12]
+        # 审计先写（fail-closed）：审计链不可写则拒绝创建发布单
+        db.append_audit(
+            request.app.state.db_path, request_id=request.state.request_id, tenant_id=principal.tenant_id,
+            actor_id=principal.user_id, actor_role=principal.role, action="param.release.create",
+            resource_type="param_release", resource_id=release_id, outcome="success",
+            detail={"data_version": body.data_version, "note": body.note[:120]},
+        )
+        db.insert_param_release(
+            request.app.state.db_path, release_id=release_id, tenant_id=principal.tenant_id,
+            data_version=body.data_version, payload=body.payload, note=body.note, created_by=principal.user_id,
+        )
+        row = db.get_param_release(request.app.state.db_path, release_id)
+        row["requires_second_approver"] = True
+        return JSONResponse(status_code=201, content=row)
+
+    @app.get("/api/v1/param-releases")
+    def list_param_releases_endpoint(
+        request: Request,
+        limit: int = Query(20, ge=1, le=100),
+        offset: int = Query(0, ge=0),
+        principal: Principal = Depends(require_permission("param:query", "param.list")),
+    ):
+        rows, total = db.list_param_releases(
+            request.app.state.db_path, principal.tenant_id, limit=limit, offset=offset,
+        )
+        return {"items": rows, "total": total, "limit": limit, "offset": offset}
+
+    @app.post("/api/v1/param-releases/{release_id}/approve")
+    def approve_param_release_endpoint(
+        release_id: str,
+        request: Request,
+        body: ParamReleaseDecisionRequest | None = None,
+        principal: Principal = Depends(require_permission("param:approve", "param.approve")),
+    ):
+        row = db.get_param_release(request.app.state.db_path, release_id)
+        if row is None or row["tenant_id"] != principal.tenant_id:
+            raise HTTPException(status_code=404, detail="参数发布单不存在")
+        try:
+            status = db.approve_param_release(
+                request.app.state.db_path, release_id, approver_id=principal.user_id, approver_role=principal.role,
+            )
+        except sqlite3.IntegrityError as exc:
+            reason = str(exc)
+            db.append_audit(
+                request.app.state.db_path, request_id=request.state.request_id, tenant_id=principal.tenant_id,
+                actor_id=principal.user_id, actor_role=principal.role, action="param.release.approve",
+                resource_type="param_release", resource_id=release_id, outcome="denied",
+                detail={"reason": reason, "created_by": row.get("created_by")},
+            )
+            if "self_approval" in reason:
+                alerts.emit_alert(
+                    request.app.state.db_path, alert_type="SELF_APPROVAL_FORBIDDEN", severity="medium",
+                    tenant_id=principal.tenant_id, actor_id=principal.user_id, actor_role=principal.role,
+                    request_id=request.state.request_id, resource_type="param_release", resource_id=release_id,
+                    detail={"created_by": row.get("created_by"), "approver": principal.user_id},
+                )
+            msg = "创建人不能批准自己提交的参数发布（需第二人复核）" if "self_approval" in reason else "当前状态不可批准（非 draft）"
+            raise HTTPException(status_code=409, detail=msg) from None
+        db.append_audit(
+            request.app.state.db_path, request_id=request.state.request_id, tenant_id=principal.tenant_id,
+            actor_id=principal.user_id, actor_role=principal.role, action="param.release.approve",
+            resource_type="param_release", resource_id=release_id, outcome="success",
+            detail={"status": status, "created_by": row.get("created_by")},
+        )
+        return {"id": release_id, "status": status, "approved_by": principal.user_id, "note": (body or ParamReleaseDecisionRequest()).note}
+
+    @app.post("/api/v1/param-releases/{release_id}/reject")
+    def reject_param_release_endpoint(
+        release_id: str,
+        request: Request,
+        body: ParamReleaseDecisionRequest | None = None,
+        principal: Principal = Depends(require_permission("param:approve", "param.approve")),
+    ):
+        row = db.get_param_release(request.app.state.db_path, release_id)
+        if row is None or row["tenant_id"] != principal.tenant_id:
+            raise HTTPException(status_code=404, detail="参数发布单不存在")
+        try:
+            status = db.reject_param_release(
+                request.app.state.db_path, release_id, approver_id=principal.user_id, approver_role=principal.role,
+                note=(body or ParamReleaseDecisionRequest()).note,
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(status_code=409, detail="当前状态不可驳回（非 draft）") from None
+        db.append_audit(
+            request.app.state.db_path, request_id=request.state.request_id, tenant_id=principal.tenant_id,
+            actor_id=principal.user_id, actor_role=principal.role, action="param.release.reject",
+            resource_type="param_release", resource_id=release_id, outcome="success",
+            detail={"status": status, "note": ((body or ParamReleaseDecisionRequest()).note or "")[:120]},
+        )
+        return {"id": release_id, "status": status, "approved_by": principal.user_id}
 
     return app
 

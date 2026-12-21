@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>科技成果评估报告（草稿）· {{ report.id }}</title>
+<style>
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: #1f2933; margin: 32px auto; max-width: 920px; line-height: 1.6; }
+  h1 { font-size: 22px; border-bottom: 2px solid #1f2933; padding-bottom: 8px; }
+  h2 { font-size: 16px; margin-top: 24px; border-left: 4px solid #2563eb; padding-left: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; font-size: 13px; }
+  th, td { border: 1px solid #cbd2d9; padding: 4px 8px; text-align: left; vertical-align: top; }
+  th { background: #f0f4f8; }
+  .big { font-size: 20px; font-weight: 700; color: #1d4ed8; }
+  .muted { color: #616e7c; font-size: 12px; }
+  .risk-high { color: #b91c1c; font-weight: 600; }
+  .risk-medium { color: #b45309; }
+  .draft { display: inline-block; padding: 2px 8px; background: #fef3c7; border: 1px solid #f59e0b; border-radius: 4px; font-size: 12px; }
+  footer { margin-top: 32px; border-top: 1px solid #cbd2d9; padding-top: 8px; font-size: 12px; color: #616e7c; }
+</style>
+</head>
+<body>
+<h1>科技成果评估报告 <span class="draft">草稿 · 未经批准不得对外出具</span></h1>
+<p class="muted">报告编号：{{ report.id }} ｜ 模板版本：{{ report.template_version }} ｜ 引擎版本：{{ result.engine_version }} ｜ 数据版本：{{ result.data_version }} ｜ 生成时间：{{ report.created_at }}</p>
+
+<h2>一、评估对象与基本信息</h2>
+<table>
+  <tr><th>成果名称</th><td>{{ input.name or "（未填写）" }}</td><th>成果类型</th><td>{{ input.achievement_type }}</td></tr>
+  <tr><th>取得方式</th><td>{{ input.acquisition_way }}</td><th>交易目的</th><td>{{ input.transaction_purpose }}</td></tr>
+  <tr><th>评估基准日</th><td>{{ input.base_date }}</td><th>申请日期</th><td>{{ input.apply_date }}</td></tr>
+  <tr><th>项目起始</th><td>{{ input.start_date }}</td><th>项目结束</th><td>{{ input.end_date }}</td></tr>
+  <tr><th>经济寿命（年）</th><td>{{ input.life_years }}</td><th>已使用年限（年）</th><td>{{ detail.used_years }}</td></tr>
+</table>
+
+<h2>二、评估结论</h2>
+<p>采用成本法测算，评估值为 <span class="big">{{ result.detail.eval_value }} 万元</span>；衰减率 {{ result.detail.decay }}。</p>
+<table>
+  <tr><th>重置全价（万元）</th><td>{{ result.detail.replace_full if result.detail.replace_full is not none else result.detail.full }}</td>
+      <th>重置成本（万元）</th><td>{{ result.detail.replace_cost }}</td></tr>
+  {% if result.detail.book_cost is not none %}
+  <tr><th>账面历史成本（万元）</th><td>{{ result.detail.book_cost }}</td><th>研发成本（万元）</th><td>{{ result.detail.rd_cost }}</td></tr>
+  <tr><th>专利费用（万元）</th><td>{{ result.detail.patent_cost }}</td><th>资金成本（万元）</th><td>{{ result.detail.fund_cost }}</td></tr>
+  <tr><th>合理利润（万元）</th><td>{{ result.detail.profit }}</td><th>技术交易修正系数</th><td>{{ result.detail.coef }}</td></tr>
+  {% else %}
+  <tr><th>合同价格（万元）</th><td>{{ input.contract_price }}</td><th>价格指数修正系数 k</th><td>{{ result.detail.k }}</td></tr>
+  {% endif %}
+</table>
+
+<h2>三、测算步骤</h2>
+<table>
+  <tr><th>步骤</th><th>公式</th><th>数值</th><th>单位</th></tr>
+  {% for s in result.steps %}
+  <tr><td>{{ s.label }}</td><td class="muted">{{ s.formula }}</td><td>{{ s.value }}</td><td>{{ s.unit }}</td></tr>
+  {% endfor %}
+</table>
+
+<h2>四、定价参考</h2>
+<table>
+  <tr><th>转让实施一次性价格</th><td>{{ pricing.transfer if pricing.transfer is not none else "—" }}</td>
+      <th>自行实施每次价格</th><td>{{ pricing.per_use if pricing.per_use is not none else "—" }}</td></tr>
+  <tr><th>普通许可</th><td>{{ pricing.license_ordinary if pricing.license_ordinary is not none else "—" }}</td>
+      <th>排他许可</th><td>{{ pricing.license_exclusive if pricing.license_exclusive is not none else "—" }}</td></tr>
+  <tr><th>独占许可</th><td>{{ pricing.license_sole if pricing.license_sole is not none else "—" }}</td>
+      <th>本单位收益分摊比例</th><td>{{ pricing.share }}</td></tr>
+</table>
+
+<h2>五、风险提示与反思结论</h2>
+{% if warnings %}
+<table>
+  <tr><th>级别</th><th>代码</th><th>说明</th></tr>
+  {% for w in warnings %}
+  <tr><td class="risk-{{ w.severity }}">{{ w.severity }}</td><td>{{ w.code }}</td><td>{{ w.message }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="muted">引擎无告警。</p>
+{% endif %}
+{% if findings %}
+<table>
+  <tr><th>规则</th><th>层级</th><th>级别</th><th>问题</th><th>建议动作</th></tr>
+  {% for f in findings %}
+  <tr><td>{{ f.rule_id }}</td><td>{{ f.layer }}</td><td class="risk-{{ f.severity }}">{{ f.severity }}</td><td>{{ f.issue }}</td><td>{{ f.action }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="muted">反思机制（L1 规则自检 + L2 双引擎交叉核验）：{{ reflect_summary or "无问题" }}</p>
+{% endif %}
+{% if extraction %}
+<h2>六、文档抽取记录</h2>
+<p class="muted">置信度：{{ extraction.confidence }} ｜ 提示注入检测：{{ extraction.injection }}</p>
+{% endif %}
+
+<footer>
+  本报告为系统自动生成的草稿，须经评估专业人员复核与批准后方可对外出具。数值均以万元计；专利规费与年费以元计。
+  报告哈希（SHA-256）：{{ report.sha256 or "—" }}
+</footer>
+</body>
+</html>

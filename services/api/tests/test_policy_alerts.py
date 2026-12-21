@@ -29,7 +29,8 @@ def client(tmp_path):
 def test_policy_matrix_size_uniqueness_and_coverage():
     m = policy.POLICY_MATRIX
     assert len(m) >= 30, "AC-04 要求权限矩阵不少于 30 条"
-    assert len(m) == 42
+    # Phase 3：6 角色 × 27 权限 + 2 条状态维度拒绝规则 = 164
+    assert len(m) == len(policy.ROLES) * len(policy.PERMISSION_SPECS) + 2 == 164
     keys = [(r.role, r.permission, r.resource, r.ownership, r.status) for r in m]
     assert len(keys) == len(set(keys)), "策略规则不能重复"
     # 每个角色 × 每项权限均有显式规则（allow 或 deny）

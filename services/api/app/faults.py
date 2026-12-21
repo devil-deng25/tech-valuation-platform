@@ -29,7 +29,19 @@ import threading
 from dataclasses import dataclass, field
 
 SUPPORTED_KINDS: frozenset[str] = frozenset(
-    {"params_io", "db_locked", "db_io", "audit_fail", "idem_fail", "alert_hang", "calc_slow_ms"}
+    {
+        "params_io", "db_locked", "db_io", "audit_fail", "idem_fail", "alert_hang", "calc_slow_ms",
+        # ---- Phase 3 / M1–M4：Agent 编排与外部依赖 ----
+        "tool_slow_ms",     # 任意工具执行前延迟 value 毫秒（用于工具超时 E4105）
+        "report_fail",      # 报告渲染失败 → REPORT_FAILED（评估结果不回滚）
+        "report_slow_ms",   # 报告渲染延迟 value 毫秒（用于报告渲染超时）
+        "ocr_fail",         # 文档抽取（OCR）失败 → 提示人工录入
+        "llm_timeout",      # LLM 调用超时 → 模板计划 / 规则版 Critic
+        "llm_5xx",          # LLM 返回 5xx → 模板计划
+        "llm_bad_json",     # LLM 返回非法 JSON → 修复重试 1 次后回退模板
+        "agent_crash_step", # 执行到第 value 步前进程硬退出（SIGKILL 级）→ 重启后断点续跑
+        "object_store_fail",# 对象存储上传失败 → outbox 补偿
+    }
 )
 ALWAYS = -1
 

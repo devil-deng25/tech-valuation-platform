@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "valuation-api"
-version = "0.3.0"
+version = "0.4.0"
 description = "科技成果评估平台 API 服务（FastAPI + 哈希链审计 + RBAC 策略矩阵）"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -13,10 +13,15 @@ dependencies = [
     "uvicorn>=0.29",
     "pydantic>=2.6",
     "valuation-engine>=0.2.0",
+    "langgraph>=1.0",
+    "langgraph-checkpoint-sqlite>=3.0",
+    "jinja2>=3.1",
+    "httpx>=0.27",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.6"]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.6", "playwright>=1.45"]
+postgres = ["psycopg[binary]>=3.2"]
 
 [tool.setuptools.packages.find]
 where = ["."]

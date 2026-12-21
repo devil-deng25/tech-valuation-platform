@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""AC-02 故障演练（真实进程级）：14 类故障 × 3 次，逐条断言「按预期降级」。
+"""AC-02 故障演练（真实进程级）：21 类故障 × 3 次，逐条断言「按预期降级」。
+
+F01~F14 为平台底座（参数/DB/审计/幂等/计算预算/告警/参数文件/SIGKILL）；
+F15~F21 为 Agent 层（LLM 超时/5xx/非法 JSON → 模板回退、OCR 失败降级人工录入、
+对象存储失败 → outbox 补偿、报告渲染持续超时 → 阻断但保留评估结果、Agent 第 3 步进程被硬杀 → 重启断点续跑）。
 
 与 pytest 版本（services/api/tests/test_fault_injection.py）的分工：
 - pytest 版（test_fault_injection.py）在进程内覆盖 12 类 API 故障、test_data_source_resilience.py 覆盖上游数据源与 DQ 门禁；
@@ -7,7 +11,7 @@
 - 本脚本额外覆盖 **kill -9 进程被杀** 场景，验证重启后数据不丢、审计链完整、幂等仍生效，
   并产出可留档的 `var/ac02_result.json`（含每次观测值）。
 
-判定契约（任一不满足即失败）：
+预期结果常量（管理命令 `make ac02` 默认跑全部 21 类）。
 1. 依赖故障 → 稳定错误码 + 合理状态码（503/504/409）+ Retry-After，禁止 500、禁止泄漏堆栈与内部路径；
 2. 写操作 fail-closed：审计/存储不可写 → 业务数据整体回滚；
 3. 允许降级继续的操作必须显式标记（X-Idempotency-Degraded）；
@@ -41,6 +45,9 @@ INPUT = dict(GOLDEN["cases"][0]["input"])
 AUTH = {"Authorization": "Bearer dev-analyst-token"}
 REVIEWER = {"Authorization": "Bearer dev-reviewer-token"}
 OTHER = {"Authorization": "Bearer dev-other-tenant-token"}
+AUDITOR = {"Authorization": "Bearer dev-auditor-token"}
+EXPECTED_EVAL = str(GOLDEN["cases"][0]["expected"]["eval_value"])
+MOCK_LLM_URL = "http://127.0.0.1:9/mock-llm"  # 故障均在 HTTP 调用之前注入，不会真正联网
 LEAK_MARKERS = ("Traceback", "sqlite3.", "site-packages", ".py\", line", "SELECT ")
 
 
@@ -55,9 +62,11 @@ class Server:
         faults: str | None = None,
         params: Path | None = None,
         budget_ms: str | None = None,
+        extra_env: dict[str, str] | None = None,
     ) -> None:
         self.port = port
         self.db_path = db_path
+        self.extra_env = extra_env or {}
         self.faults = faults
         self.params = params
         self.budget_ms = budget_ms
@@ -83,6 +92,7 @@ class Server:
             env["VALUATION_CALC_BUDGET_MS"] = str(self.budget_ms)
         if self.params is not None:
             env["VALUATION_PARAMS_PATH"] = str(self.params)
+        env.update(self.extra_env)
         self._fh = self.log.open("w")
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(self.port), "--workers", "1"],
@@ -286,6 +296,127 @@ def s_kill9(db_path: Path, port: int) -> dict:
     return {"records_survived": before, "chain_valid": True, "idempotency_replay": True, "recovery_ms": recovery_ms}
 
 
+def _assert_run_ok_no_leak(b: dict, *, plan_version: int = 1) -> None:
+    assert b.get("status") == "succeeded", b
+    assert str(b.get("eval_value")) == EXPECTED_EVAL, b.get("eval_value")
+    assert b.get("report_id"), b
+    assert plan_version is None or b.get("plan_version") == plan_version, b.get("plan_version")
+    assert no_leak(b)
+
+
+def s_llm_timeout(client: httpx.Client) -> dict:
+    b = client.post("/api/v1/agent/runs", json={"input": INPUT}, headers=AUTH).json()
+    _assert_run_ok_no_leak(b, plan_version=2)
+    alerts = client.get("/api/v1/alerts", headers=REVIEWER).json()["items"]
+    fb = [a for a in alerts if a["alert_type"] == "LLM_FALLBACK"]
+    assert fb and fb[0]["detail"].get("reason") == "TimeoutError", alerts
+    return {"status": b["status"], "plan_version": 2, "alert": "LLM_FALLBACK", "reason": "TimeoutError"}
+
+
+def s_llm_5xx(client: httpx.Client) -> dict:
+    b = client.post("/api/v1/agent/runs", json={"input": INPUT}, headers=AUTH).json()
+    _assert_run_ok_no_leak(b, plan_version=2)
+    alerts = client.get("/api/v1/alerts", headers=REVIEWER).json()["items"]
+    fb = [a for a in alerts if a["alert_type"] == "LLM_FALLBACK"]
+    assert fb and fb[0]["detail"].get("reason") == "5xx", alerts
+    return {"status": b["status"], "plan_version": 2, "alert": "LLM_FALLBACK", "reason": "5xx"}
+
+
+def s_llm_bad_json(client: httpx.Client) -> dict:
+    b = client.post("/api/v1/agent/runs", json={"input": INPUT}, headers=AUTH).json()
+    _assert_run_ok_no_leak(b, plan_version=2)
+    alerts = client.get("/api/v1/alerts", headers=REVIEWER).json()["items"]
+    fb = [a for a in alerts if a["alert_type"] == "LLM_FALLBACK"]
+    assert fb and fb[0]["detail"].get("reason") == "bad_json->bad_json", alerts
+    return {"status": b["status"], "plan_version": 2, "alert": "LLM_FALLBACK", "reason": "bad_json->bad_json"}
+
+
+def s_ocr_fail(client: httpx.Client) -> dict:
+    r = client.post("/api/v1/agent/runs", json={"input": INPUT, "doc_text": "研发费用：560万元\n"}, headers=AUTH)
+    b = r.json()
+    assert r.status_code == 201 and b.get("status") == "blocked", b
+    highs = [(f["rule_id"], f["severity"], f["action"]) for f in b["findings"] if f["severity"] == "high"]
+    assert ("RF-L1-009-OCR", "high", "escalate_human") in highs, highs
+    assert b.get("report_id") is None and b.get("ev_id") is None, b
+    assert no_leak(b)
+    return {"status": b["status"], "rules": [h[0] for h in highs], "action": "escalate_human"}
+
+
+def s_report_slow(client: httpx.Client) -> dict:
+    """报告渲染持续超时（工具预算 400ms，注入 1500ms 延迟 ×9）：自动重试仍超时 → 阻断，但已落库评估结果保留。"""
+    r = client.post("/api/v1/agent/runs", json={"input": INPUT}, headers=AUTH)
+    b = r.json()
+    assert r.status_code == 201 and b.get("status") == "blocked", b
+    highs = [(f["rule_id"], f["severity"]) for f in b["findings"] if f["severity"] == "high"]
+    assert ("RF-GATE-TIMEOUT", "high") in highs, highs
+    assert b.get("report_id") is None and b.get("report_download_url") is None, b
+    assert b.get("ev_id"), "评估结果不应因报告超时被回滚"
+    listed = client.get("/api/v1/evaluations", headers=REVIEWER).json()
+    assert listed["total"] == 1, listed
+    assert no_leak(b)
+    return {"status": b["status"], "rules": [h[0] for h in highs], "ev_preserved": True, "report_id": None}
+
+
+def s_object_store(db_path: Path, port: int, obj_dir: Path) -> dict:
+    """对象存储首次上传失败 → 报告照常出具（草稿可用）+ outbox 待补偿；后续请求补偿成功。"""
+    with Server(port=port, db_path=db_path, faults="object_store_fail::1",
+                extra_env={"VALUATION_OBJECT_STORE_DIR": str(obj_dir)}) as srv:
+        with httpx.Client(base_url=srv.base, timeout=30) as c:
+            b1 = c.post("/api/v1/agent/runs", json={"input": INPUT}, headers=AUTH).json()
+            _assert_run_ok_no_leak(b1)
+            rid = b1["report_id"]
+            dl = c.get(f"/api/v1/reports/{rid}/download", headers=AUTH)
+            assert dl.status_code == 200 and len(dl.headers.get("X-Report-Sha256", "")) == 64, dl.status_code
+            pending = c.get("/api/v1/outbox?status=pending", headers=AUDITOR).json()
+            assert pending["total"] == 1 and pending["items"][0]["task_type"] == "report_upload", pending
+            assert pending["items"][0]["payload"]["report_id"] == rid
+            obj_file = obj_dir / "reports" / f"{rid}.html"
+            assert not obj_file.exists(), "首次上传不应成功"
+            # 第二次运行触发补偿（drain_outbox）
+            b2 = c.post("/api/v1/agent/runs", json={"input": INPUT}, headers=AUTH).json()
+            _assert_run_ok_no_leak(b2)
+            box = c.get("/api/v1/outbox", headers=AUDITOR).json()
+            assert [x["status"] for x in box["items"]] == ["done"], box
+            assert obj_file.exists() and obj_file.read_text(encoding="utf-8").startswith("<!DOCTYPE html")
+            assert c.get("/api/v1/outbox", headers=AUTH).status_code == 403  # analyst 无 audit:read
+    return {"report_downloadable": True, "outbox_pending": 1, "outbox_after_compensation": "done", "object_uploaded": True}
+
+
+def s_agent_crash(db_path: Path, port: int) -> dict:
+    """Agent 执行到第 3 步（valuation_calc）前进程被硬杀 → 重启后 DB 断点续跑成功、评估记录仅 1 条。"""
+    with Server(port=port, db_path=db_path, faults="agent_crash_step:3") as srv:
+        crashed = False
+        try:
+            with httpx.Client(base_url=srv.base, timeout=15) as c:
+                c.post("/api/v1/agent/runs", json={"input": INPUT}, headers=AUTH)
+        except (httpx.RemoteProtocolError, httpx.ReadError, httpx.ConnectError):
+            crashed = True
+        assert crashed, "进程未按预期在步骤 3 被杀"
+        deadline = time.time() + 10
+        while srv.proc is not None and srv.proc.poll() is None and time.time() < deadline:
+            time.sleep(0.05)
+        assert srv.proc is not None and srv.proc.poll() is not None, "服务进程应已退出（os._exit）"
+    with Server(port=port, db_path=db_path) as srv:
+        with httpx.Client(base_url=srv.base, timeout=30) as c:
+            listed = c.get("/api/v1/agent/runs?limit=5", headers=AUTH).json()
+            running = [x for x in listed["items"] if x["status"] == "running"]
+            assert len(running) == 1, listed
+            run_id = running[0]["id"]
+            v = c.get(f"/api/v1/agent/runs/{run_id}", headers=AUTH).json()
+            done_tools = [st["tool_name"] for st in v["detail"]["steps"] if st["kind"] == "tool" and st["status"] == "ok"]
+            assert done_tools == ["input_validate", "param_query"], done_tools
+            r = c.post(f"/api/v1/agent/runs/{run_id}/resume", json={"decision": "approve"}, headers=AUTH)
+            assert r.status_code == 200, r.text
+            b = r.json()
+            _assert_run_ok_no_leak(b)
+            assert len(b["steps"]) == 7, len(b["steps"])
+            evs = c.get("/api/v1/evaluations", headers=REVIEWER).json()
+            assert evs["total"] == 1, evs
+            dl = c.get(b["report_download_url"], headers=AUTH)
+            assert dl.status_code == 200
+    return {"crashed_at_step": 3, "resumed": True, "eval_value": EXPECTED_EVAL, "evaluations": 1, "steps": 7}
+
+
 # --------------------------------------------------------------------------- #
 # 编排
 # --------------------------------------------------------------------------- #
@@ -302,6 +433,16 @@ SCENARIOS: list[dict[str, Any]] = [
     {"id": "F10", "name": "超预算 → 504 E3002 + 审计 timeout + 不落业务记录", "faults": "calc_slow_ms:900:1", "fn": s_budget, "budget": "300"},
     {"id": "F11", "name": "告警通道挂起 → 业务不被阻塞且告警落库", "faults": "alert_hang", "fn": s_alert_hang},
     {"id": "F12", "name": "重复提交 10 次（同一幂等键）→ 仅 1 条记录、9 次回放", "faults": None, "fn": s_repeat_10},
+    {"id": "F15", "name": "LLM 超时 → 模板计划回退（plan_version=2）+ LLM_FALLBACK 告警", "faults": "llm_timeout",
+     "fn": s_llm_timeout, "env": {"VALUATION_LLM_URL": MOCK_LLM_URL}},
+    {"id": "F16", "name": "LLM 5xx → 模板计划回退 + LLM_FALLBACK 告警", "faults": "llm_5xx",
+     "fn": s_llm_5xx, "env": {"VALUATION_LLM_URL": MOCK_LLM_URL}},
+    {"id": "F17", "name": "LLM 非法 JSON → 修复重试 1 次仍非法 → 模板回退", "faults": "llm_bad_json",
+     "fn": s_llm_bad_json, "env": {"VALUATION_LLM_URL": MOCK_LLM_URL}},
+    {"id": "F18", "name": "OCR/文档抽取失败 → RF-L1-009-OCR 阻断并转人工（不产出报告/评估）", "faults": "ocr_fail",
+     "fn": s_ocr_fail},
+    {"id": "F20", "name": "报告渲染持续超时 → 自动重试仍超时 → 阻断但评估结果保留", "faults": "report_slow_ms:1500:9",
+     "fn": s_report_slow, "env": {"VALUATION_TOOL_TIMEOUT_MS": "400"}},
 ]
 
 
@@ -328,6 +469,7 @@ def main() -> int:
                 try:
                     with Server(
                         port=args.port, db_path=db_path, faults=sc.get("faults"), budget_ms=sc.get("budget"),
+                        extra_env=sc.get("env"),
                     ) as srv:
                         with httpx.Client(base_url=srv.base, timeout=30) as c:
                             obs = sc["fn"](c)
@@ -387,6 +529,47 @@ def main() -> int:
             failed += 1
         results.append(entry)
         print(f"{'PASS' if entry['passed'] else 'FAIL'} {entry['id']} {entry['name']}")
+
+        # ---- F19：对象存储失败 → outbox 补偿 ----
+        entry = {"id": "F19", "name": "对象存储上传失败 → 报告照常出具 + outbox 补偿成功", "trials": [], "passed": True}
+        for trial in range(1, args.trials + 1):
+            ok = True
+            try:
+                obs = s_object_store(
+                    workdir / f"F19_{trial}.db", args.port,
+                    workdir / f"F19_{trial}_obj",
+                )
+            except AssertionError as exc:
+                ok, obs = False, {"assertion_error": str(exc)[:500]}
+            except Exception as exc:  # noqa: BLE001
+                ok, obs = False, {"error": f"{type(exc).__name__}: {exc}"[:500]}
+            executions += 1
+            entry["trials"].append({"trial": trial, "ok": ok, "observed": obs})
+            if not ok:
+                entry["passed"] = False
+        if not entry["passed"]:
+            failed += 1
+        results.append(entry)
+        print(f"{'PASS' if entry['passed'] else 'FAIL'} {entry['id']} {entry['name']}")
+
+        # ---- F21：Agent 第 3 步进程被硬杀 → 重启断点续跑 ----
+        entry = {"id": "F21", "name": "Agent 执行到第 3 步被硬杀（os._exit）→ 重启后断点续跑成功", "trials": [], "passed": True}
+        for trial in range(1, args.trials + 1):
+            ok = True
+            try:
+                obs = s_agent_crash(workdir / f"F21_{trial}.db", args.port)
+            except AssertionError as exc:
+                ok, obs = False, {"assertion_error": str(exc)[:500]}
+            except Exception as exc:  # noqa: BLE001
+                ok, obs = False, {"error": f"{type(exc).__name__}: {exc}"[:500]}
+            executions += 1
+            entry["trials"].append({"trial": trial, "ok": ok, "observed": obs})
+            if not ok:
+                entry["passed"] = False
+        if not entry["passed"]:
+            failed += 1
+        results.append(entry)
+        print(f"{'PASS' if entry['passed'] else 'FAIL'} {entry['id']} {entry['name']}")
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
@@ -398,7 +581,7 @@ def main() -> int:
         "executions": executions,
         "classes_passed": passed,
         "classes_failed": failed,
-        "criteria": "14 类故障 ×3 次，每次均按预期降级（状态码/错误码/回滚/标记/不阻塞/fail-fast）",
+        "criteria": f"{len(results)} 类故障 ×{args.trials} 次，每次均按预期降级（状态码/错误码/回滚/标记/不阻塞/fail-fast/模板回退/outbox 补偿/断点续跑）",
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "results": results,
     }

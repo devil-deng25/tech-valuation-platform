@@ -1,0 +1,149 @@
+name: ETL · 月度参数刷新
+
+# P2-1 定时 ETL：每月 1 日 02:00 UTC 拉取 LPR 公开报价 → DQ 严格门禁 → 可复现校验。
+# - 成功且有数据变化：自动开 PR（分支 etl/monthly-YYYYMM），由人工复核 data_version 与黄金用例后再合并；
+# - 失败（抓取失败 / DQ high 未豁免 / 可复现校验失败）：自动开 Issue 告警（labels: etl, alert），并推送 Webhook（若配置了 secret）。
+on:
+  schedule:
+    - cron: "0 2 1 * *"
+  workflow_dispatch:
+    inputs:
+      data_version:
+        description: "新数据版本（形如 params-YYYY.MM.N，可留空沿用当前版本）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: etl-monthly
+  cancel-in-progress: false
+
+jobs:
+  etl:
+    name: 拉取数据 → DQ 门禁 → 开 PR / 告警
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install -q --upgrade pip
+          pip install -q -e packages/engine -e services/api
+
+      - name: 1) 联网抓取 LPR 公开报价并落快照
+        id: fetch
+        run: python scripts/refresh_lpr.py --fetch
+
+      - name: 2) DQ 严格门禁（未豁免 high 级问题即失败）
+        id: dq
+        run: python scripts/run_dq_pipeline.py --strict
+
+      - name: 3) 数据层可复现校验（离线重放与仓库内数据一致）
+        id: reproducibility
+        run: python scripts/check_data_reproducible.py
+
+      - name: 4) 汇总结果
+        id: summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          clean = json.loads(pathlib.Path("data/clean/params_clean.json").read_text(encoding="utf-8"))
+          issues = {}
+          p = pathlib.Path("data/clean/dq_issues.json")
+          if p.exists():
+              issues = json.loads(p.read_text(encoding="utf-8"))
+          status = (issues.get("summary") or {}).get("status") or (clean.get("quality") or {}).get("status") or "unknown"
+          lines = [
+              f"data_version: `{clean.get('data_version')}`",
+              f"dq_status: `{status}`",
+              f"fetch: `${{ steps.fetch.outcome }}` / dq: `${{ steps.dq.outcome }}` / reproducibility: `${{ steps.reproducibility.outcome }}`",
+          ]
+          out = "\n".join(lines)
+          print(out)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write("## ETL 月度刷新结果\n\n" + out + "\n")
+          with open("var_etl_summary.txt", "w", encoding="utf-8") as fh:
+              fh.write(out)
+          PY
+
+      - name: 留档（快照 / DQ 报告 / 摘要）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: etl-monthly-${{ github.run_id }}
+          path: |
+            data/raw/eastmoney_lpr_snapshot.json
+            data/clean/dq_issues.json
+            data/clean/params_clean.json
+            var_etl_summary.txt
+          if-no-files-found: warn
+
+      - name: 5a) 成功且有数据变化 → 创建 PR（等待人工复核 data_version / 黄金用例）
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DATA_VERSION: ${{ inputs.data_version }}
+        run: |
+          if git diff --quiet -- data/; then
+            echo "数据无变化，无需发 PR"
+            exit 0
+          fi
+          BRANCH="etl/monthly-$(date -u +%Y%m)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add data/
+          git commit -m "chore(etl): 月度参数刷新 $(date -u +%Y-%m)"
+          git push -f origin "$BRANCH"
+          BODY="$(cat <<EOF
+          ## ETL 月度刷新（自动生成，请人工复核后再合并）
+
+          $(cat var_etl_summary.txt)
+
+          **合并前检查清单**（见 docs/DATA_GOVERNANCE.md §6）：
+          - [ ] 如为新参数月份：把 \`${DATA_VERSION:-params-YYYY.MM.N}\` 写入 pyproject / 任务参数并运行 \`make goldens\`
+          - [ ] DQ 状态为 passed / review_medium（review_required 需书面复核结论）
+          - [ ] CHANGELOG 写明变化月份与影响的测算
+          EOF
+          )"
+          EXISTING="$(gh pr list --head "$BRANCH" --json number -q '.[0].number' || true)"
+          if [ -n "$EXISTING" ]; then
+            gh pr edit "$EXISTING" --body "$BODY"
+          else
+            gh pr create --base main --head "$BRANCH" --title "chore(etl): 月度参数刷新 $(date -u +%Y-%m)" --body "$BODY" --label etl || \
+              gh pr create --base main --head "$BRANCH" --title "chore(etl): 月度参数刷新 $(date -u +%Y-%m)" --body "$BODY"
+          fi
+
+      - name: 5b) 失败 → 创建告警 Issue（同一标题去重）+ Webhook
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+        run: |
+          TITLE="[ETL 告警] 月度参数刷新失败 $(date -u +%Y-%m-%d)"
+          BODY="ETL 定时任务失败（run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}）
+
+          $(cat var_etl_summary.txt 2>/dev/null || echo '摘要不可用（抓取阶段即失败）')
+
+          处置：查看 run 日志 → 确认东方财富数据源是否变更 → 本地 \`python scripts/refresh_lpr.py --fetch\` 复现。"
+          EXISTING="$(gh issue list --state open --search "in:title \"$TITLE\"" --json number -q '.[0].number' || true)"
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY" --label etl --label alert || gh issue create --title "$TITLE" --body "$BODY"
+          fi
+          if [ -n "$ALERT_WEBHOOK_URL" ]; then
+            curl -fsS -X POST -H "Content-Type: application/json" \
+              -d "{\"msgtype\":\"text\",\"text\":{\"content\":\"$TITLE — ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}}" \
+              "$ALERT_WEBHOOK_URL" || echo "webhook 推送失败（不影响告警 Issue）"
+          fi

@@ -34,3 +34,10 @@ data/raw/data_source_events.jsonl
 .idea/
 .vscode/
 *.swp
+
+# Runtime artifacts（v0.4.0：报告对象存储 / 渲染报告 / LangGraph 检查点 / 测试库）
+var/objects/
+var/object_store/
+var/reports/
+var/*.ckpt.sqlite*
+var/*.ckpt.sqlite-*

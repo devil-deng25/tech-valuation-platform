@@ -14,7 +14,7 @@
 │  ├─ 编排：校验 → 引擎计算 → 持久化 → 审计（哈希链）→ 告警            │
 │  └─ 统一错误体 + X-Request-Id                                      │
 └───────┬───────────────────────────────┬──────────────────────────┘
-        │ 只读参数（ParamStore）          │ 写入（SQLite / 未来 PG）
+        │ 只读参数（ParamStore）          │ 写入（SQLite / PostgreSQL 16）
 ┌───────▼───────────────┐      ┌────────▼─────────────────────────┐
 │ packages/engine        │      │ data/clean/params_clean.json      │
 │ 纯函数 · 零 IO · Decimal│      │ 由 DQ 流水线产出，带 data_version  │
@@ -60,7 +60,7 @@
 | 机制 | 实现位置 | 说明 |
 |---|---|---|
 | 认证 | `security.load_tokens` | 生产必须 `VALUATION_TOKENS` 注入；prod 下无此变量即启动失败 |
-| 授权 | `policy.POLICY_MATRIX` | 42 条规则，四维（角色 / 权限 / 资源归属 / 状态），默认拒绝 |
+| 授权 | `policy.POLICY_MATRIX` | 164 条矩阵规则（v0.4.0 扩展 Agent/报告/工具权限），四维（角色 / 权限 / 资源归属 / 状态），默认拒绝 |
 | 对象级隔离 | `main.py` 各详情端点 | 跨租户 404（不暴露存在性）、同租户非本人 403 |
 | 审计 | `db.append_audit` | SHA-256 哈希链，`GET /api/v1/audit-logs` 返回 `chain` 校验结果 |
 | 告警 | `alerts.emit_alert` | 落 `alert_log` + 结构化日志 + 可选 Webhook |
@@ -89,17 +89,35 @@
 ```
 
 - 契约：稳定错误码 + `Retry-After`；不泄漏堆栈/路径/SQL；写操作与审计同事务（`db.create_evaluation_atomic` / `confirm_evaluation_atomic`）。
-- 注入语法：`VALUATION_FAULTS="kind[:value][:count]"`；`params_io | db_locked | db_io | audit_fail | idem_fail | alert_hang | calc_slow_ms`。
+- 注入语法：`VALUATION_FAULTS="kind[:value][:count]"`；`params_io | db_locked | db_io | audit_fail | idem_fail | alert_hang | calc_slow_ms | tool_slow_ms | report_fail | report_slow_ms | ocr_fail | llm_timeout | llm_5xx | llm_bad_json | agent_crash_step | object_store_fail`。
 - 上游数据源：`scripts/refresh_lpr.py::fetch_json` 3 次尝试 + 退避抖动 + 429 `Retry-After`；`validate_snapshot` 拒绝空/缺月/缺字段/越界；耗尽后沿用既有快照并写 `data_source_events.jsonl`。
 - DQ 门禁：`--strict` 遇到未豁免 high 问题不覆盖 `params_clean.json`。
-- 演练：`scripts/ac02_fault_injection.py`（14 类 × 3 次，含 `SIGKILL`）→ `var/ac02_result.json`；逐类证据见 [AC02_FAULT_INJECTION.md](AC02_FAULT_INJECTION.md)。
+- 演练：`scripts/ac02_fault_injection.py`（21 类 × 3 次，含 `SIGKILL` / Agent 崩溃续跑）→ `var/ac02_result.json`；逐类证据见 [AC02_FAULT_INJECTION.md](AC02_FAULT_INJECTION.md)。
 
-## 8. 演进路线（与 AC 对应）
+## 8. Agent 编排与反思（Phase 3，v0.4.0）
+
+```
+POST /api/v1/agent/runs
+  → LangGraph StateGraph（checkpointer = SQLite，可断点续跑）
+     planner（Plan-and-Solve：规则模板 / 外部 LLM，失败回退 plan_version=2）
+       → executor（ReAct：Thought → Action → Observation，逐工具调用过 gateway）
+       → critic（反思 L1 规则 + L2 交叉校验，High 一票否决；retry ≤2 → blocked/escalate_human）
+       → report（Jinja2 渲染 HTML → reports 表 + 对象存储（outbox 补偿））
+  → 每步 run_steps / reflection_log / plan_snapshots 落库；GET /agent/runs/{id} 可回放
+```
+
+- **工具网关** `gateway.py`：`actor 角色 × tool:<name>` 鉴权 → 滑动窗口限流 → 幂等 → 超时（长工具受 `VALUATION_TOOL_TIMEOUT_MS` 约束）→ 审计（`action=tool.<name>`）。
+- **LLM** `llm.py`：`HttpLLMClient`（可选 `VALUATION_LLM_URL`）；超时 / 5xx / 非法 JSON → `LLM_FALLBACK` 告警 + 模板回退；全局熔断器（5 fails / 60s → open 120s）。
+- **文档抽取** `doc_extract.py`：启发式抽取 + 10 类提示注入检测（命中行 neutralize；仍命中即 High）。可选外部 OCR 适配器接口。
+- **对象存储与 outbox** `reporting.py`：`put_report_object` 失败 → `outbox` 表（`report_upload`）→ 下次渲染或 `create_app` 启动期 `drain_outbox` 补偿 → 超 3 次进 `dead_letter`（`/api/v1/outbox`、`/api/v1/dead-letters`）。
+- **PostgreSQL** `pg.py`：`VALUATION_DB_URL=postgresql://...` 启用，翻译 SQL 方言与异常类型，业务层零改动。
+
+## 9. 演进路线（与 AC 对应）
 
 | 阶段 | 内容 | 对应验收 |
 |---|---|---|
 | Phase 0-1（已完成） | 确定性引擎、数据流水线、API 底座、黄金用例、压测、权限矩阵 + 告警 | AC-01 / AC-04 / AC-05 |
-| Phase 1+（已完成） | 故障注入与降级（API 14 类进程级 + 数据源/DQ 9 类，×3 次） | AC-02 |
-| Phase 2 | 定时 ETL 与参数发布审批流、PostgreSQL 迁移；LLM/OCR/对象存储/报告渲染层的故障场景随 Phase 3-4 补齐 | AC-02 余项 |
-| Phase 3 | Agent 编排层（Plan-and-Solve + ReAct）、反思 L1/L2/L3、工具网关（鉴权/限流/幂等/审计） | AC-03 |
-| Phase 4 | 前端表单 + 报告渲染 + Playwright E2E | AC-06 |
+| Phase 1+（已完成） | 故障注入与降级（进程级 21 类 + 数据源/DQ 9 类，×3 次） | AC-02 |
+| Phase 2（已完成） | 定时 ETL（`etl.yml`）、参数发布双人审批、PostgreSQL 16 适配、提示注入防护 | Phase 2 遗留 |
+| Phase 3（已完成） | Agent 编排（LangGraph：Plan-and-Solve + ReAct）、工具网关、反思 L1+L2 | AC-03 |
+| Phase 4（已完成） | 轻量静态前端 + Jinja2 报告渲染 + Playwright E2E | AC-06 |

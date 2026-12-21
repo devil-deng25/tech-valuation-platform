@@ -1,12 +1,12 @@
 {
  "ac02_pass": true,
- "classes": 14,
+ "classes": 21,
  "trials_per_class": 3,
- "executions": 42,
- "classes_passed": 14,
+ "executions": 63,
+ "classes_passed": 21,
  "classes_failed": 0,
- "criteria": "14 类故障 ×3 次，每次均按预期降级（状态码/错误码/回滚/标记/不阻塞/fail-fast）",
- "generated_at": "2026-12-21T02:37:33Z",
+ "criteria": "21 类故障 ×3 次，每次均按预期降级（状态码/错误码/回滚/标记/不阻塞/fail-fast/模板回退/outbox 补偿/断点续跑）",
+ "generated_at": "2026-12-21T04:07:04Z",
  "results": [
   {
    "id": "F01",
@@ -15,7 +15,7 @@
     {
      "trial": 1,
      "ok": true,
-     "duration_ms": 11499.6,
+     "duration_ms": 11349.2,
      "observed": {
       "status": 409,
       "code": "E2001"
@@ -24,7 +24,7 @@
     {
      "trial": 2,
      "ok": true,
-     "duration_ms": 11375.8,
+     "duration_ms": 11292.3,
      "observed": {
       "status": 409,
       "code": "E2001"
@@ -33,7 +33,7 @@
     {
      "trial": 3,
      "ok": true,
-     "duration_ms": 11554.5,
+     "duration_ms": 10970.2,
      "observed": {
       "status": 409,
       "code": "E2001"
@@ -49,7 +49,7 @@
     {
      "trial": 1,
      "ok": true,
-     "duration_ms": 11534.5,
+     "duration_ms": 11290.4,
      "observed": {
       "status": 409,
       "code": "E2003"
@@ -58,7 +58,7 @@
     {
      "trial": 2,
      "ok": true,
-     "duration_ms": 12166.8,
+     "duration_ms": 10992.1,
      "observed": {
       "status": 409,
       "code": "E2003"
@@ -67,7 +67,7 @@
     {
      "trial": 3,
      "ok": true,
-     "duration_ms": 11878.3,
+     "duration_ms": 10977.8,
      "observed": {
       "status": 409,
       "code": "E2003"
@@ -83,7 +83,7 @@
     {
      "trial": 1,
      "ok": true,
-     "duration_ms": 11363.3,
+     "duration_ms": 10972.5,
      "observed": {
       "status": 409,
       "code": "E2002"
@@ -92,7 +92,7 @@
     {
      "trial": 2,
      "ok": true,
-     "duration_ms": 11550.4,
+     "duration_ms": 10974.6,
      "observed": {
       "status": 409,
       "code": "E2002"
@@ -101,7 +101,7 @@
     {
      "trial": 3,
      "ok": true,
-     "duration_ms": 11370.4,
+     "duration_ms": 10983.8,
      "observed": {
       "status": 409,
       "code": "E2002"
@@ -117,7 +117,7 @@
     {
      "trial": 1,
      "ok": true,
-     "duration_ms": 11525.8,
+     "duration_ms": 11291.2,
      "observed": {
       "status": 200,
       "warning": "DATA_STALE/high",
@@ -127,7 +127,7 @@
     {
      "trial": 2,
      "ok": true,
-     "duration_ms": 11886.7,
+     "duration_ms": 11307.0,
      "observed": {
       "status": 200,
       "warning": "DATA_STALE/high",
@@ -137,7 +137,7 @@
     {
      "trial": 3,
      "ok": true,
-     "duration_ms": 11723.1,
+     "duration_ms": 10830.1,
      "observed": {
       "status": 200,
       "warning": "DATA_STALE/high",
@@ -154,7 +154,7 @@
     {
      "trial": 1,
      "ok": true,
-     "duration_ms": 11188.3,
+     "duration_ms": 10992.5,
      "observed": {
       "status": 503,
       "code": "E3001",
@@ -164,7 +164,7 @@
     {
      "trial": 2,
      "ok": true,
-     "duration_ms": 11540.6,
+     "duration_ms": 10990.1,
      "observed": {
       "status": 503,
       "code": "E3001",
@@ -174,7 +174,7 @@
     {
      "trial": 3,
      "ok": true,
-     "duration_ms": 11382.5,
+     "duration_ms": 10992.2,
      "observed": {
       "status": 503,
       "code": "E3001",
@@ -191,7 +191,7 @@
     {
      "trial": 1,
      "ok": true,
-     "duration_ms": 11535.8,
+     "duration_ms": 10987.2,
      "observed": {
       "status": 503,
       "code": "E3001"
@@ -200,7 +200,7 @@
     {
      "trial": 2,
      "ok": true,
-     "duration_ms": 11182.4,
+     "duration_ms": 10978.0,
      "observed": {
       "status": 503,
       "code": "E3001"
@@ -209,7 +209,7 @@
     {
      "trial": 3,
      "ok": true,
-     "duration_ms": 11352.4,
+     "duration_ms": 10993.0,
      "observed": {
       "status": 503,
       "code": "E3001"
@@ -225,7 +225,7 @@
     {
      "trial": 1,
      "ok": true,
-     "duration_ms": 11213.2,
+     "duration_ms": 10992.4,
      "observed": {
       "status": 503,
       "code": "E4001",
@@ -236,7 +236,7 @@
     {
      "trial": 2,
      "ok": true,
-     "duration_ms": 10848.6,
+     "duration_ms": 10971.2,
      "observed": {
       "status": 503,
       "code": "E4001",
@@ -247,7 +247,7 @@
     {
      "trial": 3,
      "ok": true,
-     "duration_ms": 12895.5,
+     "duration_ms": 10979.5,
      "observed": {
       "status": 503,
       "code": "E4001",
@@ -265,7 +265,7 @@
     {
      "trial": 1,
      "ok": true,
-     "duration_ms": 11014.9,
+     "duration_ms": 11146.9,
      "observed": {
       "status": 201,
       "degraded": true
@@ -274,7 +274,7 @@
     {
      "trial": 2,
      "ok": true,
-     "duration_ms": 11021.7,
+     "duration_ms": 11291.3,
      "observed": {
       "status": 201,
       "degraded": true
@@ -283,7 +283,7 @@
     {
      "trial": 3,
      "ok": true,
-     "duration_ms": 11007.5,
+     "duration_ms": 11480.5,
      "observed": {
       "status": 201,
       "degraded": true
@@ -299,34 +299,34 @@
     {
      "trial": 1,
      "ok": true,
-     "duration_ms": 11834.2,
+     "duration_ms": 12125.1,
      "observed": {
       "status": 200,
-      "calc_ms": 800.539,
-      "first_ms": 808.4,
-      "next_ms": 5.2
+      "calc_ms": 807.373,
+      "first_ms": 810.9,
+      "next_ms": 2.1
      }
     },
     {
      "trial": 2,
      "ok": true,
-     "duration_ms": 12159.5,
+     "duration_ms": 12140.1,
      "observed": {
       "status": 200,
-      "calc_ms": 805.119,
-      "first_ms": 813.2,
-      "next_ms": 7.3
+      "calc_ms": 809.713,
+      "first_ms": 813.4,
+      "next_ms": 2.3
      }
     },
     {
      "trial": 3,
      "ok": true,
-     "duration_ms": 12010.1,
+     "duration_ms": 11810.0,
      "observed": {
       "status": 200,
-      "calc_ms": 804.209,
-      "first_ms": 812.2,
-      "next_ms": 6.5
+      "calc_ms": 805.145,
+      "first_ms": 810.6,
+      "next_ms": 5.4
      }
     }
    ],
@@ -339,7 +339,7 @@
     {
      "trial": 1,
      "ok": true,
-     "duration_ms": 12105.2,
+     "duration_ms": 12249.9,
      "observed": {
       "status": 504,
       "code": "E3002",
@@ -349,7 +349,7 @@
     {
      "trial": 2,
      "ok": true,
-     "duration_ms": 11416.5,
+     "duration_ms": 11894.4,
      "observed": {
       "status": 504,
       "code": "E3002",
@@ -359,7 +359,7 @@
     {
      "trial": 3,
      "ok": true,
-     "duration_ms": 12546.3,
+     "duration_ms": 12230.3,
      "observed": {
       "status": 504,
       "code": "E3002",
@@ -376,30 +376,30 @@
     {
      "trial": 1,
      "ok": true,
-     "duration_ms": 12426.3,
+     "duration_ms": 11009.2,
      "observed": {
       "status": 404,
-      "blocked_ms": 7.9,
+      "blocked_ms": 3.1,
       "alert_recorded": true
      }
     },
     {
      "trial": 2,
      "ok": true,
-     "duration_ms": 11408.8,
+     "duration_ms": 11018.9,
      "observed": {
       "status": 404,
-      "blocked_ms": 7.9,
+      "blocked_ms": 2.9,
       "alert_recorded": true
      }
     },
     {
      "trial": 3,
      "ok": true,
-     "duration_ms": 10845.5,
+     "duration_ms": 11326.9,
      "observed": {
       "status": 404,
-      "blocked_ms": 5.0,
+      "blocked_ms": 2.5,
       "alert_recorded": true
      }
     }
@@ -413,7 +413,7 @@
     {
      "trial": 1,
      "ok": true,
-     "duration_ms": 11055.9,
+     "duration_ms": 11320.8,
      "observed": {
       "requests": 10,
       "records": 1,
@@ -424,7 +424,7 @@
     {
      "trial": 2,
      "ok": true,
-     "duration_ms": 10694.7,
+     "duration_ms": 11349.8,
      "observed": {
       "requests": 10,
       "records": 1,
@@ -435,12 +435,221 @@
     {
      "trial": 3,
      "ok": true,
-     "duration_ms": 11049.2,
+     "duration_ms": 11340.6,
      "observed": {
       "requests": 10,
       "records": 1,
       "replays": 9,
       "chain_valid": true
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F15",
+   "name": "LLM 超时 → 模板计划回退（plan_version=2）+ LLM_FALLBACK 告警",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 12004.5,
+     "observed": {
+      "status": "succeeded",
+      "plan_version": 2,
+      "alert": "LLM_FALLBACK",
+      "reason": "TimeoutError"
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 12031.7,
+     "observed": {
+      "status": "succeeded",
+      "plan_version": 2,
+      "alert": "LLM_FALLBACK",
+      "reason": "TimeoutError"
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 11700.1,
+     "observed": {
+      "status": "succeeded",
+      "plan_version": 2,
+      "alert": "LLM_FALLBACK",
+      "reason": "TimeoutError"
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F16",
+   "name": "LLM 5xx → 模板计划回退 + LLM_FALLBACK 告警",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 12021.4,
+     "observed": {
+      "status": "succeeded",
+      "plan_version": 2,
+      "alert": "LLM_FALLBACK",
+      "reason": "5xx"
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 11843.9,
+     "observed": {
+      "status": "succeeded",
+      "plan_version": 2,
+      "alert": "LLM_FALLBACK",
+      "reason": "5xx"
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 11846.5,
+     "observed": {
+      "status": "succeeded",
+      "plan_version": 2,
+      "alert": "LLM_FALLBACK",
+      "reason": "5xx"
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F17",
+   "name": "LLM 非法 JSON → 修复重试 1 次仍非法 → 模板回退",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 11390.9,
+     "observed": {
+      "status": "succeeded",
+      "plan_version": 2,
+      "alert": "LLM_FALLBACK",
+      "reason": "bad_json->bad_json"
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 11383.5,
+     "observed": {
+      "status": "succeeded",
+      "plan_version": 2,
+      "alert": "LLM_FALLBACK",
+      "reason": "bad_json->bad_json"
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 11567.4,
+     "observed": {
+      "status": "succeeded",
+      "plan_version": 2,
+      "alert": "LLM_FALLBACK",
+      "reason": "bad_json->bad_json"
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F18",
+   "name": "OCR/文档抽取失败 → RF-L1-009-OCR 阻断并转人工（不产出报告/评估）",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 11008.0,
+     "observed": {
+      "status": "blocked",
+      "rules": [
+       "RF-L1-009-OCR"
+      ],
+      "action": "escalate_human"
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 11358.5,
+     "observed": {
+      "status": "blocked",
+      "rules": [
+       "RF-L1-009-OCR"
+      ],
+      "action": "escalate_human"
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 11360.3,
+     "observed": {
+      "status": "blocked",
+      "rules": [
+       "RF-L1-009-OCR"
+      ],
+      "action": "escalate_human"
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F20",
+   "name": "报告渲染持续超时 → 自动重试仍超时 → 阻断但评估结果保留",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 12633.4,
+     "observed": {
+      "status": "blocked",
+      "rules": [
+       "RF-GATE-TIMEOUT"
+      ],
+      "ev_preserved": true,
+      "report_id": null
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 12464.8,
+     "observed": {
+      "status": "blocked",
+      "rules": [
+       "RF-GATE-TIMEOUT"
+      ],
+      "ev_preserved": true,
+      "report_id": null
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 12303.4,
+     "observed": {
+      "status": "blocked",
+      "rules": [
+       "RF-GATE-TIMEOUT"
+      ],
+      "ev_preserved": true,
+      "report_id": null
      }
     }
    ],
@@ -488,7 +697,7 @@
       "records_survived": 2,
       "chain_valid": true,
       "idempotency_replay": true,
-      "recovery_ms": 1340.2
+      "recovery_ms": 988.3
      }
     },
     {
@@ -498,7 +707,7 @@
       "records_survived": 2,
       "chain_valid": true,
       "idempotency_replay": true,
-      "recovery_ms": 829.8
+      "recovery_ms": 996.1
      }
     },
     {
@@ -508,7 +717,84 @@
       "records_survived": 2,
       "chain_valid": true,
       "idempotency_replay": true,
-      "recovery_ms": 827.2
+      "recovery_ms": 808.5
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F19",
+   "name": "对象存储上传失败 → 报告照常出具 + outbox 补偿成功",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "observed": {
+      "report_downloadable": true,
+      "outbox_pending": 1,
+      "outbox_after_compensation": "done",
+      "object_uploaded": true
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "observed": {
+      "report_downloadable": true,
+      "outbox_pending": 1,
+      "outbox_after_compensation": "done",
+      "object_uploaded": true
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "observed": {
+      "report_downloadable": true,
+      "outbox_pending": 1,
+      "outbox_after_compensation": "done",
+      "object_uploaded": true
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F21",
+   "name": "Agent 执行到第 3 步被硬杀（os._exit）→ 重启后断点续跑成功",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "observed": {
+      "crashed_at_step": 3,
+      "resumed": true,
+      "eval_value": "1093.672188",
+      "evaluations": 1,
+      "steps": 7
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "observed": {
+      "crashed_at_step": 3,
+      "resumed": true,
+      "eval_value": "1093.672188",
+      "evaluations": 1,
+      "steps": 7
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "observed": {
+      "crashed_at_step": 3,
+      "resumed": true,
+      "eval_value": "1093.672188",
+      "evaluations": 1,
+      "steps": 7
      }
     }
    ],

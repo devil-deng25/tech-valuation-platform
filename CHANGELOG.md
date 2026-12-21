@@ -2,6 +2,54 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.0] - 2026-12-21
+
+**企业级 Agent 平台**：LangGraph 编排（Plan-and-Solve + ReAct）+ 工具网关 + 反思 L1/L2 硬门槛 + 报告渲染与轻量前端 + Phase 2 遗留（定时 ETL、参数发布审批、PostgreSQL、提示注入防护）。六项验收 AC-01 ~ AC-06 全部达成。
+
+### Added
+
+#### Agent 编排（M1）
+- `services/api/app/orchestrator.py`：LangGraph `StateGraph`（`planner → executor → critic/reflect → report`），`langgraph-checkpoint-sqlite` 持久化检查点，支持 `POST /api/v1/agent/runs/{run_id}/resume` 断点续跑；每步 `run_steps`、每轮计划 `plan_snapshots`、反思 `reflection_log` 全量落库。
+- `planner.py`：Plan-and-Solve 规划器（确定性模板 / 可选外部 LLM），外部 LLM 故障自动回退模板计划（`plan_version=2`）+ `LLM_FALLBACK` 告警。
+- `llm.py`：`HttpLLMClient`（`VALUATION_LLM_URL` / `VALUATION_LLM_API_KEY` / `VALUATION_LLM_MODEL`，未配置时零外部依赖）；超时 / 5xx / 非法 JSON 统一降级；全局熔断器（5 fails / 60s → open 120s）。
+- `gateway.py`：工具网关——鉴权（角色 × `tool:<name>`）→ 滑动窗口限流（`VALUATION_TOOL_RATE_LIMIT`，默认 120/60s）→ 幂等 → 超时 → 审计 `tool.<name>`；`GET /api/v1/tool-calls`（`tool_call:read`）。
+- `tools.py`：`input_validate`、`param_query`、`doc_extract`、`eval_create`、`report_render`、`param_publish`。
+- 新端点：`POST/GET /api/v1/agent/runs`、`GET /api/v1/agent/runs/{run_id}`、`POST /api/v1/agent/runs/{run_id}/resume`、`GET /api/v1/tool-calls`。
+- 权限矩阵扩展：`agent:run`、`agent:read:own/tenant`、`report:read:own` / `report:read`、`tool:*`、`param:approve`、`tool_call:read` 等。
+
+#### 反思机制与 AC-03（M2）
+- `services/api/app/reflection.py`：L1 规则（`RF-L1-002-*`、`RF-L1-004-*`、`RF-L1-005-*`、`RF-L1-007-FEE`、`RF-L1-008-*`、`RF-L1-009-*`、`RF-L1-010-STALE`）+ L2 交叉校验（`RF-L2-001-CROSS`）+ 运行时闸门（`RF-GATE-RATE`、`RF-GATE-TIMEOUT`）；任一 High 一票否决，可重试 ≤2 次（`VALUATION_REFLECT_RETRY_LIMIT`），仍失败 → `blocked` + `escalate_human`，不产出评估与报告。
+- `scripts/ac03_catalog.py`（10 类 × 3 变体 = 30 例 + 补丁栈）、`scripts/ac03_reflection.py`、`tests/test_reflection_ac03.py`（32 项）、`docs/AC03_REFLECTION.md`。
+- **AC-03 实测：30/30 命中（100%），正常用例误报 1/63 = 1.59%（≤5%）**；留档 `var/ac03_result.json`。
+
+#### 报告渲染、前端与 AC-06（M3）
+- `services/api/app/reporting.py`：Jinja2 渲染自包含 HTML 报告 → `reports` 表 + 对象存储（`VALUATION_OBJECT_STORE_DIR`，落 `.html` + `.sha256`）；`GET /api/v1/reports/{id}/download`（`X-Report-Sha256` / `X-Report-Status`）。
+- `services/api/static/{index.html,app.js,styles.css}`：轻量静态前端（无构建），FastAPI 托管 `/ui/`，`/` 重定向；表单提交 → 步骤表/反思/评估值/定价展示 → 报告下载；阻断态展示规则号并隐藏下载。
+- 修复 `app.js` 步骤表列映射（`tool`/`thought`）与定价被 `"—"` 覆盖的渲染缺陷。
+- `scripts/e2e_ac06.py`（真实 uvicorn 子进程 + Playwright Chromium）、`docs/AC06_E2E.md`、`tests/` 相关断言。
+- **AC-06 实测：20/20 通过，E2E P50 106.6 / P95 155.8 / max 303.7 ms**（阈值 60s，纯表单目标 10s）；阻断路径 `RF-L1-010-STALE` 正确；留档 `var/ac06_result.json`。
+
+#### AC-02 补齐至 21 类（M4）
+- 对象存储 + outbox 补偿：`reporting.put_report_object` / `drain_outbox`（`OUTBOX_MAX_ATTEMPTS=3`，超限进 `dead_letter`），`GET /api/v1/outbox`、`GET /api/v1/dead-letters`；`create_app` 启动期先 `drain_outbox` 再配置故障注入。
+- `scripts/ac02_fault_injection.py` 扩至 **21 类**（新增 F15 LLM 超时、F16 LLM 5xx、F17 LLM 非法 JSON、F18 `ocr_fail`、F19 报告渲染超时、F20 对象存储失败 outbox 补偿、F21 `agent_crash_step` 真 `os._exit(9)` 断点续跑）。
+- **AC-02 实测：进程级 21 类 × 3 = 63 次 PASS**（+ 数据源/DQ 9 类 × 3 = 27 次，合计 90 次 100% 按预期降级）；`docs/AC02_FAULT_INJECTION.md` 规划 12 类逐项对照全部 ✅。
+
+#### Phase 2 遗留（P2）
+- **定时 ETL**：`.github/workflows/etl.yml`（每月 1 日 02:00 UTC + `workflow_dispatch`）——`refresh_lpr --fetch` → `run_dq_pipeline --strict` → `check_data_reproducible`；成功且有 diff 自动开 PR（人工复核 `data_version` / 黄金用例），失败自动开 Issue（`etl,alert` 标签，同标题去重）+ 可选 `ALERT_WEBHOOK_URL`；artifacts 留档快照 / DQ 报告；`make etl`。
+- **参数发布审批流**：`POST/GET /api/v1/param-releases`、`POST /api/v1/param-releases/{id}/approve|reject`；双人复核、创建人自批 409 `SELF_APPROVAL_FORBIDDEN` + 审计 denied + 告警、终态不可逆；创建/批准/驳回均写哈希链审计；`services/api/tests/test_param_release.py`（5 项）。
+- **PostgreSQL 适配**：`services/api/app/pg.py`（SQL 方言翻译 + 异常映射），`VALUATION_DB_URL=postgresql://...` 自动路由；`services/api/tests/test_pg_adapter.py`（4 项，PG 16 实测）；`[project.optional-dependencies] postgres = ["psycopg[binary]>=3.2"]`；CI 新增 `postgres` job。
+- **提示注入防护**：`doc_extract.py` 10 类注入话术检测 + neutralize；命中 → `RF-L1-009-INJECTION` High / `blocked`；`tests/test_prompt_injection.py`（26 项）。
+
+### Changed
+- `services/api/pyproject.toml` 版本 `0.3.0 → 0.4.0`；新增依赖 `langgraph>=1.0`、`langgraph-checkpoint-sqlite>=3.0`、`jinja2>=3.1`、`httpx>=0.27`。
+- CI 新增 `ac03`、`ac06`、`postgres` job；Makefile 新增 `etl`、`ac03`、`ac06` 目标。
+- `.env.example` 补充 `VALUATION_DB_URL`、`VALUATION_OBJECT_STORE_DIR`、`VALUATION_LLM_*`、`VALUATION_AGENT_MAX_STEPS`、`VALUATION_REFLECT_RETRY_LIMIT`、`VALUATION_TOOL_RATE_LIMIT`、`VALUATION_TOOL_TIMEOUT_MS`。
+- 测试数 226 → **312**（新增 Agent 编排 19、AC-03 32、提示注入 26、参数发布 5、PG 4）。
+
+### Security
+- `/api/v1/param-releases` 创建先审计后落库（fail-closed）；批准失败写 `outcome=denied` 审计 + `SELF_APPROVAL_FORBIDDEN` 告警。
+- 外部文档一律按不可信数据处理：注入话术剥离 + 置信度降级（0.6）+ 反思阻断三重防线；外部 LLM 输出绝不参与数值计算。
+
 ## [0.3.0] - 2026-12-21
 
 **AC-02 故障注入与降级**：适用的 23 类故障场景 × 3 次 = 69 次执行，100% 按预期降级（进程级 14 类 42 次 + 数据源/DQ 9 类 27 次）。

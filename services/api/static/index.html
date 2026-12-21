@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>科技成果评估平台 · 成本法 Agent</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">评</span>
+      <div>
+        <h1>科技成果评估平台</h1>
+        <p class="sub">成本法自动测算 · Agent 编排（Plan-and-Solve / ReAct / 反思 / 人工闸门）</p>
+      </div>
+    </div>
+    <div class="auth">
+      <label for="token">访问令牌</label>
+      <input id="token" data-testid="token-input" value="dev-analyst-token" autocomplete="off" />
+      <button id="load-meta" type="button" class="ghost" data-testid="load-meta">读取平台信息</button>
+      <span id="meta" class="muted" data-testid="meta-info"></span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="card form-card">
+      <h2>评估表单</h2>
+      <p class="muted">默认填入一组合法样例（发明专利 · 自主研发），修改后点击「提交评估」。</p>
+      <form id="eval-form" data-testid="eval-form" autocomplete="off">
+        <fieldset>
+          <legend>成果基本信息</legend>
+          <div class="grid">
+            <label>成果名称<input name="name" data-testid="name-input" value="案例A-发明专利" required /></label>
+            <label>成果类型
+              <select name="achievement_type" data-testid="achievement_type">
+                <option>发明专利</option><option>实用新型专利</option><option>外观设计专利</option>
+                <option>技术秘密</option><option>软件著作权</option><option>自主开发的新技术</option><option>其他</option>
+              </select>
+            </label>
+            <label>取得方式
+              <select name="acquisition_way" data-testid="acquisition_way">
+                <option>自主研发</option><option>共同研发</option><option>委外研发</option>
+              </select>
+            </label>
+            <label>交易目的
+              <select name="transaction_purpose" data-testid="transaction_purpose">
+                <option>转让实施一次性定价</option><option>自行实施每次价格定价</option><option>许可使用定价</option>
+              </select>
+            </label>
+            <label>许可类型
+              <select name="license_type">
+                <option>普通许可</option><option>排他许可</option><option>独占许可</option>
+              </select>
+            </label>
+            <label>评估基准日<input name="base_date" data-testid="base_date" value="2026-07" required /></label>
+            <label>申请日期<input name="apply_date" data-testid="apply_date" value="2024-05" required /></label>
+            <label>项目起始<input name="start_date" data-testid="start_date" value="2023-03" required /></label>
+            <label>项目结束<input name="end_date" data-testid="end_date" value="2025-10" required /></label>
+            <label>经济寿命（年）<input name="life_years" data-testid="life_years" type="number" value="20" min="1" max="50" required /></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>成本项（万元）</legend>
+          <div class="grid">
+            <label>研发费用<input name="rd_expense" data-testid="rd_expense" value="560" /></label>
+            <label>材料费<input name="material_cost" data-testid="material_cost" value="40" /></label>
+            <label>差旅费<input name="travel_cost" value="20" /></label>
+            <label>折旧费<input name="depreciation" value="10" /></label>
+            <label>其他费用<input name="other_cost" value="20" /></label>
+            <label>人员人工合计<input name="staff_total" data-testid="staff_total" value="260" /></label>
+            <label>研发人数<input name="staff_count" value="5" /></label>
+            <label>研发人月<input name="staff_months" value="20" /></label>
+            <label>月薪（元）<input name="staff_monthly_salary" value="26000" /></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>委外 / 专利 / 定价（可选）</legend>
+          <div class="grid">
+            <label>合同日期<input name="contract_date" placeholder="YYYY-MM（委外时填写）" /></label>
+            <label>合同价格（万元）<input name="contract_price" value="0" /></label>
+            <label>申请项数<input name="items_count" value="0" /></label>
+            <label>说明书页数<input name="spec_pages" value="0" /></label>
+            <label>是否实审<select name="has_review"><option value="false">否</option><option value="true">是</option></select></label>
+            <label>代理费（元）<input name="agent_fee" value="0" /></label>
+            <label>实施次数<input name="implementation_times" value="1" /></label>
+            <label>共同研发总投入<input name="co_investment_total" value="0" /></label>
+            <label>本单位投入<input name="co_investment_self" value="0" /></label>
+          </div>
+        </fieldset>
+        <div class="actions">
+          <button type="submit" data-testid="submit-btn" class="primary">提交评估</button>
+          <button type="reset" class="ghost">重置</button>
+          <span id="form-error" class="error" data-testid="form-error"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="card result-card" id="result-card" data-testid="result-card" hidden>
+      <h2>评估结果 <span id="status-badge" data-testid="status-badge" class="badge">—</span></h2>
+      <div class="kpi">
+        <div class="kpi-item">
+          <span class="muted">评估值（万元）</span>
+          <strong id="eval-value" data-testid="eval-value">—</strong>
+        </div>
+        <div class="kpi-item">
+          <span class="muted">运行编号</span>
+          <code id="run-id" data-testid="run-id">—</code>
+        </div>
+        <div class="kpi-item">
+          <span class="muted">端到端耗时</span>
+          <strong id="latency" data-testid="latency">—</strong>
+        </div>
+      </div>
+      <p id="blocked-box" data-testid="blocked-box" class="alert" hidden></p>
+      <p>
+        <a id="report-link" data-testid="report-link" class="report-link" target="_blank" rel="noopener" hidden>下载报告草稿（HTML）</a>
+      </p>
+      <h3>反思发现（L1 规则 + L2 交叉核验）</h3>
+      <table data-testid="findings-table">
+        <thead><tr><th>规则</th><th>层级</th><th>级别</th><th>问题</th></tr></thead>
+        <tbody id="findings-body"></tbody>
+      </table>
+      <h3>执行步骤（Plan / ReAct）</h3>
+      <table data-testid="steps-table">
+        <thead><tr><th>序号</th><th>工具</th><th>状态</th><th>耗时(ms)</th><th>Thought / 说明</th></tr></thead>
+        <tbody id="steps-body"></tbody>
+      </table>
+      <h3>测算步骤</h3>
+      <table data-testid="calc-steps">
+        <thead><tr><th>步骤</th><th>公式</th><th>数值</th><th>单位</th></tr></thead>
+        <tbody id="calc-body"></tbody>
+      </table>
+      <h3>阶段耗时分解（服务端）</h3>
+      <p id="phase-ms" data-testid="phase-ms" class="muted">—</p>
+      <h3>定价参考</h3>
+      <p id="pricing" data-testid="pricing" class="muted">—</p>
+    </section>
+  </main>
+  <script src="./app.js"></script>
+</body>
+</html>
