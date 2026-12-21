@@ -33,7 +33,7 @@ dev = [
 postgres = [
     "psycopg[binary]>=3.2",
     "langgraph-checkpoint-postgres>=3.0",
-    "psycopg-pool>=3.2",
+    "psycopg-pool>=3.3.4",
 ]
 # 多 worker 共享滑动窗口限流（P1-5）
 redis = ["redis>=5"]
