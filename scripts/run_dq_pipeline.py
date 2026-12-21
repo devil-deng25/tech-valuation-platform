@@ -290,8 +290,10 @@ def main() -> int:
         "meta": notes,
         "params": clean,
     }
-    (out_dir / "params_clean.json").write_text(json.dumps(clean_doc, ensure_ascii=False, indent=1), encoding="utf-8")
 
+    # 发布门禁（AC-02 数据源场景）：--strict 且存在未豁免 high 级问题时，
+    # 只落问题清单用于排查，**不覆盖**生效参数 params_clean.json（沿用旧版本）。
+    blocked = args.strict and by_sev.get("high", 0) > 0
     issues_doc = {
         "generated_at": generated_at,
         "data_version": args.data_version,
@@ -304,10 +306,19 @@ def main() -> int:
             "by_rule": dict(by_rule),
             "by_rule_all": dict(by_rule_all),
             "status": status,
+            "publish_blocked": blocked,
         },
         "issues": issues,
     }
     (out_dir / "dq_issues.json").write_text(json.dumps(issues_doc, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    if blocked:
+        print(
+            f"PUBLISH_BLOCKED: 存在 {by_sev['high']} 条未豁免 high 级问题，--strict 下拒绝发布，"
+            f"生效参数保持不变（{out_dir / 'params_clean.json'} 未覆盖）"
+        )
+    else:
+        (out_dir / "params_clean.json").write_text(json.dumps(clean_doc, ensure_ascii=False, indent=1), encoding="utf-8")
 
     print(f"data_version={args.data_version}  status={status}")
     for ds in KNOWN_DATASETS:
@@ -317,10 +328,11 @@ def main() -> int:
     for i in unwaived:
         if i["severity"] in ("high", "medium"):
             print(f"  [{i['severity'].upper()}] {i['rule_id']} {i['dataset']} {i['month']}: {i['message']}")
-    print(f"written -> {out_dir / 'params_clean.json'}")
+    if not blocked:
+        print(f"written -> {out_dir / 'params_clean.json'}")
     print(f"written -> {out_dir / 'dq_issues.json'}")
 
-    if args.strict and by_sev.get("high", 0) > 0:
+    if blocked:
         return 1
     return 0
 

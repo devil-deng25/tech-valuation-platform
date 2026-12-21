@@ -38,7 +38,9 @@
    }
   ],
   "replaced_months": 83,
-  "prepared_at": "2026-12-20T05:02:53.591249+00:00"
+  "data_source_degraded": false,
+  "data_source_degraded_reason": null,
+  "prepared_at": "2026-12-21T02:20:22.689178+00:00"
  },
  "params": {
   "price_index": {

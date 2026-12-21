@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-20T05:02:53.654174+00:00",
+ "generated_at": "2026-12-21T02:20:22.753867+00:00",
  "data_version": "params-2026.07.2",
  "summary": {
   "total": 9,
@@ -13,7 +13,8 @@
   "by_rule_all": {
    "DQ-005": 9
   },
-  "status": "passed"
+  "status": "passed",
+  "publish_blocked": false
  },
  "issues": [
   {

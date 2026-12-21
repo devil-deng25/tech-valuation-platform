@@ -19,6 +19,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import random
+import socket
+import sys
+import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -32,15 +37,86 @@ API_BASE = (
 SOURCE_NAME = "东方财富数据中心 RPTA_WEB_RATE（LPR 1Y/5Y 报价）"
 LPR_START_MONTH = "2019-08"
 
+# ---- AC-02 数据源韧性参数 ----
+MAX_ATTEMPTS = 3  # 首次 + 2 次重试（规划口径：重试 3 次 = 最多尝试 3 轮）
+BASE_DELAY_S = 0.5
+MAX_DELAY_S = 8.0
+SNAPSHOT_MIN_MONTHS = 60  # 一份可信 LPR 快照至少有 60 个月（5 年）
 
-def fetch_lpr_pages() -> tuple[list[dict], int]:
+
+class FetchError(RuntimeError):
+    """上游数据源不可用（重试耗尽 / 不可重试的 4xx / 返回体非 JSON）。"""
+
+    def __init__(self, message: str, *, attempts: int, last_error: BaseException | None = None) -> None:
+        super().__init__(message)
+        self.attempts = attempts
+        self.last_error = last_error
+
+
+class SnapshotRejected(RuntimeError):
+    """上游返回了 JSON，但 schema / 完整性不过关（空数据、缺月、数值越界）→ 拒绝发布。"""
+
+
+def _retry_delay(attempt: int, *, rng=random.random, retry_after: float | None = None) -> float:
+    """退避 + 抖动：指数退避 base*2^(n-1)，乘 0.5~1.0 随机抖动；429 遵守 Retry-After（上限 MAX_DELAY_S）。"""
+    if retry_after is not None:
+        return min(max(0.0, float(retry_after)), MAX_DELAY_S)
+    raw = BASE_DELAY_S * (2 ** (attempt - 1))
+    return min(MAX_DELAY_S, raw * (0.5 + 0.5 * rng()))
+
+
+def fetch_json(
+    url: str,
+    *,
+    attempts: int = MAX_ATTEMPTS,
+    opener=urllib.request.urlopen,
+    sleep=time.sleep,
+    rng=random.random,
+    timeout: float = 20.0,
+):
+    """带重试的 JSON 抓取（AC-02 数据源场景）。
+
+    重试：超时 / 连接错误 / 5xx / 429 / 返回体非 JSON；
+    不重试：其余 4xx（配置/权限错误，重试无意义）。
+    429 优先遵守 Retry-After；最终仍失败抛 FetchError（调用方降级沿用既有快照）。
+    """
+    last_exc: BaseException | None = None
+    for attempt in range(1, attempts + 1):
+        retry_after: float | None = None
+        try:
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://data.eastmoney.com/"}
+            )
+            with opener(req, timeout=timeout) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as exc:
+            status = int(getattr(exc, "code", 0) or 0)
+            if status == 429:
+                raw_ra = exc.headers.get("Retry-After") if exc.headers else None
+                try:
+                    retry_after = float(raw_ra) if raw_ra is not None else None
+                except (TypeError, ValueError):
+                    retry_after = None
+            elif not 500 <= status < 600:
+                raise FetchError(f"HTTP {status}（不可重试）", attempts=attempt, last_error=exc) from exc
+            last_exc = exc
+        except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, OSError) as exc:
+            last_exc = exc
+        except json.JSONDecodeError as exc:  # 返回体被截断/非 JSON → 视为瞬时故障
+            last_exc = exc
+        if attempt < attempts:
+            sleep(_retry_delay(attempt, rng=rng, retry_after=retry_after))
+    raise FetchError(f"重试 {attempts} 次仍失败：{last_exc!r}", attempts=attempts, last_error=last_exc)
+
+
+def fetch_lpr_pages(*, attempts: int = MAX_ATTEMPTS, opener=urllib.request.urlopen, sleep=time.sleep, rng=random.random) -> tuple[list[dict], int]:
     rows: list[dict] = []
     page = 1
     pages = 1
     while page <= pages:
-        req = urllib.request.Request(API_BASE + str(page), headers={"User-Agent": "Mozilla/5.0", "Referer": "https://data.eastmoney.com/"})
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            doc = json.load(resp)
+        doc = fetch_json(API_BASE + str(page), attempts=attempts, opener=opener, sleep=sleep, rng=rng)
+        if not isinstance(doc, dict):
+            raise FetchError("返回体不是 JSON 对象", attempts=attempts)
         result = doc.get("result") or {}
         if page == 1:
             pages = int(result.get("pages") or 1)
@@ -79,6 +155,28 @@ def build_snapshot(rows: list[dict]) -> dict:
     }
 
 
+def validate_snapshot(snap: dict, *, min_months: int = SNAPSHOT_MIN_MONTHS) -> None:
+    """发布前校验快照完整性：不通过则抛 SnapshotRejected（绝不拿残缺数据覆盖既有快照）。"""
+    series = snap.get("series") or {}
+    if len(series) < min_months:
+        raise SnapshotRejected(f"快照仅 {len(series)} 个月（要求 ≥ {min_months}），疑似上游返回残缺数据")
+    months = sorted(series)
+    y0, m0 = map(int, months[0].split("-"))
+    y1, m1 = map(int, months[-1].split("-"))
+    expected = {f"{y:04d}-{m:02d}" for y in range(y0, y1 + 1) for m in range(1, 13)}
+    expected = {m for m in expected if months[0] <= m <= months[-1]}
+    missing = sorted(expected - set(months))
+    if missing:
+        raise SnapshotRejected(f"快照缺月 {len(missing)} 个（如 {missing[:3]}），疑似上游漏数据")
+    for month in months:
+        v = (series[month] or {}).get("lpr_5y")
+        if v is None:
+            raise SnapshotRejected(f"{month} 缺少 lpr_5y 字段（schema 破坏）")
+        d = Decimal(str(v))
+        if not (Decimal("0.015") < d < Decimal("0.10")):
+            raise SnapshotRejected(f"{month} 的 lpr_5y={v} 超出合理区间 (1.5%, 10%)")
+
+
 def norm(k: str) -> str:
     return k.replace(".", "-")
 
@@ -92,12 +190,33 @@ def main() -> int:
     args = ap.parse_args()
 
     snap_path = Path(args.snapshot)
+    degraded_reason: str | None = None
     if args.fetch or not snap_path.exists():
-        rows, pages = fetch_lpr_pages()
-        snap = build_snapshot(rows)
-        snap_path.parent.mkdir(parents=True, exist_ok=True)
-        snap_path.write_text(json.dumps(snap, ensure_ascii=False, indent=1), encoding="utf-8")
-        print(f"fetched {len(rows)} rows / {pages} pages -> snapshot {snap_path}")
+        try:
+            rows, pages = fetch_lpr_pages()
+            snap = build_snapshot(rows)
+            validate_snapshot(snap)  # 缺月 / schema 破坏 / 数值越界 → SnapshotRejected，不覆盖
+            snap_path.parent.mkdir(parents=True, exist_ok=True)
+            snap_path.write_text(json.dumps(snap, ensure_ascii=False, indent=1), encoding="utf-8")
+            print(f"fetched {len(rows)} rows / {pages} pages -> snapshot {snap_path}")
+        except (FetchError, SnapshotRejected) as exc:
+            # 降级契约（AC-02）：上游不可用或数据不可信 → 沿用既有快照，不覆盖、不中断已有产出
+            if not snap_path.exists():
+                print(f"ERROR: 上游不可用且本地无可用快照，无法继续：{exc}", file=sys.stderr)
+                return 2
+            degraded_reason = str(exc)
+            print(
+                f"WARN: 上游数据源不可用（{exc}），降级沿用既有快照 {snap_path}（不覆盖）；"
+                "本次产出的数据版本等同于上一次成功抓取，需关注 DATA_STALE 风险",
+                file=sys.stderr,
+            )
+            events_path = snap_path.parent / "data_source_events.jsonl"
+            with events_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({
+                    "ts": datetime.now(timezone.utc).isoformat(), "event": "DEGRADED_TO_EXISTING_SNAPSHOT",
+                    "reason": str(exc)[:300], "snapshot": snap_path.name,
+                }, ensure_ascii=False) + "\n")
+            snap = json.loads(snap_path.read_text(encoding="utf-8"))
     else:
         snap = json.loads(snap_path.read_text(encoding="utf-8"))
 
@@ -135,6 +254,9 @@ def main() -> int:
             "lpr_rule": "2019-08 起替换为公开 5Y LPR 报价；2019-08 前保留旧版贷款基准利率口径",
             "corrections": corrections,
             "replaced_months": replaced,
+            # 数据源降级标记：非空表示本次抓取失败，沿用旧快照产出（AC-02）
+            "data_source_degraded": degraded_reason is not None,
+            "data_source_degraded_reason": degraded_reason,
             "prepared_at": datetime.now(timezone.utc).isoformat(),
         },
         "params": params,

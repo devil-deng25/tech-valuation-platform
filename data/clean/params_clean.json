@@ -1,6 +1,6 @@
 {
  "data_version": "params-2026.07.2",
- "generated_at": "2026-12-20T05:02:53.654174+00:00",
+ "generated_at": "2026-12-21T02:20:22.753867+00:00",
  "source": {
   "schema": "legacy-params-v1.1",
   "original_file": "legacy_params_v1.7.json",
@@ -40,10 +40,12 @@
    }
   ],
   "replaced_months": 83,
-  "prepared_at": "2026-12-20T05:02:53.591249+00:00"
+  "data_source_degraded": false,
+  "data_source_degraded_reason": null,
+  "prepared_at": "2026-12-21T02:20:22.689178+00:00"
  },
  "raw_file": "data/raw/params_v1.8.json",
- "raw_sha256": "c4d334f75e580cd84e877fba4a05f4137dbf32cd583c9eb653b01b6b1a1d5a2e",
+ "raw_sha256": "86b9243c396b46d03f5c25de48cbfcb3f2eac059983df2d6473376eaa7c465f6",
  "thresholds": {
   "lpr_min": "0.02",
   "lpr_max": "0.06",
