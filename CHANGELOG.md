@@ -14,6 +14,8 @@
   - `checkout` 使用 `fetch-depth: 0`；PR 创建带 `--label etl` 的降级回退；PR 描述增加 `git diff --stat` 摘要。
 - **`Dockerfile`**：新增 `VALUATION_REPORTS_DIR=/data/reports`、`VALUATION_OBJECT_STORE_DIR=/data/objects`，使报告与对象存储写入挂载卷 `/data`（此前默认落在 `/app/var/*`，非 root 用户不可写）；`docker-compose.yml` 镜像标签 `0.2.0 → 0.4.0`。
 - **AC-02 回归**：`tests/test_data_source_resilience.py` 新增 2 项快照构建回归（改革前旧行剔除 + 同月多条优先 5Y 行），测试数 312 → **314**。
+- **测试**：新增 `services/api/tests/test_security_tokens.py` 3 项（token 字段契约 / 误写 `subject_id` 可诊断报错 / 非对象拒绝），测试数 314 → **317**。
+- **修复**：`VALUATION_TOKENS` 示例字段统一为 `user_id`（此前 README/API 文档、`docker-compose.yml`、CI compose job 误写为 `subject_id`，prod 容器启动即 `TypeError` 崩溃重启）；`load_tokens` 对非法 JSON / 非对象 / 字段不符抛出可诊断的 `RuntimeError`。
 - **版本**：`services/api` 0.4.0 → **0.4.1**（`pyproject.toml` 与 FastAPI `version`）；`ENGINE_VERSION=cost-2026.1`、`data_version=params-2026.07.2` 不变。
 
 ### Added

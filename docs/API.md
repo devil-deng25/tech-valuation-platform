@@ -10,7 +10,7 @@ PYTHONPATH=services/api .venv/bin/python -m uvicorn app.main:app --port 8000
 
 # 生产（prod，必须注入 Token，否则启动失败）
 VALUATION_ENV=prod \
-VALUATION_TOKENS='{"s3cr3t-admin":{"subject_id":"u-admin","tenant_id":"t-acme","role":"admin"}}' \
+VALUATION_TOKENS='{"s3cr3t-admin":{"user_id":"u-admin","tenant_id":"t-acme","role":"admin"}}' \
 PYTHONPATH=services/api .venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
 ```
 

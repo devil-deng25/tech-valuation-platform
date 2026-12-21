@@ -1,13 +1,13 @@
 services:
   api:
     build: .
-    image: valuation-platform:0.4.0
+    image: valuation-platform:0.4.1
     ports:
       - "8000:8000"
     environment:
       VALUATION_ENV: prod
       # 必须提供 Token 映射，否则服务按设计拒绝启动（fail-fast，避免演示 Token 流入生产）
-      VALUATION_TOKENS: ${VALUATION_TOKENS:?请先 export VALUATION_TOKENS='{"token":{"subject_id":"u1","tenant_id":"t1","role":"admin"}}'}
+      VALUATION_TOKENS: ${VALUATION_TOKENS:?请先 export VALUATION_TOKENS='{"token":{"user_id":"u1","tenant_id":"t1","role":"admin"}}'}
       VALUATION_ALERT_WEBHOOK: ${VALUATION_ALERT_WEBHOOK:-}
     volumes:
       - valuation-data:/data

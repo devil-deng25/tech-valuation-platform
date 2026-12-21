@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)](pyproject.toml)
 [![data_version](https://img.shields.io/badge/data_version-params--2026.07.2-informational.svg)](data/clean/params_clean.json)
-[![tests](https://img.shields.io/badge/tests-314%20passed-brightgreen.svg)](tests)
+[![tests](https://img.shields.io/badge/tests-317%20passed-brightgreen.svg)](tests)
 
 把「一个能算的网页」改造成「**算得对、可追溯、可审计、可服务化、可被 Agent 安全调用**」的评估平台。
 
@@ -27,7 +27,7 @@
 | 黄金用例（AC-01） | `tests/golden/cases.json` | ✅ **67/67 对齐**（含中间量与步骤） |
 | 性能验收（AC-05） | `scripts/perf_ac05.py` | ✅ 服务端 **P95 = 2.25ms**（阈值 300ms） |
 | 故障注入与降级（AC-02） | `services/api/app/faults.py`、`services/api/app/errors.py`、`scripts/ac02_fault_injection.py` | ✅ **30 类 ×3 次 = 90 次全部按预期降级**（进程级 21 类 + 数据源/DQ 9 类） |
-| 自动化测试 | `packages/engine/tests/`、`services/api/tests/`、`tests/` | ✅ **314 项全绿**（PG 集成 3 项在配置 `VALUATION_TEST_PG_DSN` 时执行） |
+| 自动化测试 | `packages/engine/tests/`、`services/api/tests/`、`tests/` | ✅ **317 项全绿**（PG 集成 3 项在配置 `VALUATION_TEST_PG_DSN` 时执行） |
 | CI / 容器化 / 一键脚本 | `.github/workflows/ci.yml`、`Dockerfile`、`Makefile` | ✅ |
 
 ---
@@ -70,7 +70,7 @@ curl -s localhost:8000/api/v1/agent/runs \
 容器部署（生产必须注入 Token，否则**按设计拒绝启动**）：
 
 ```bash
-export VALUATION_TOKENS='{"s3cr3t-admin":{"subject_id":"u-admin","tenant_id":"t-acme","role":"admin"}}'
+export VALUATION_TOKENS='{"s3cr3t-admin":{"user_id":"u-admin","tenant_id":"t-acme","role":"admin"}}'
 docker compose up --build     # http://localhost:8000
 ```
 

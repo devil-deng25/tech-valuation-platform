@@ -46,8 +46,19 @@ def load_tokens(env: str | None = None) -> dict[str, Principal]:
     env = env or os.environ.get("VALUATION_ENV", "dev").strip().lower()
     raw = os.environ.get("VALUATION_TOKENS")
     if raw:
-        data = json.loads(raw)
-        return {tok: Principal(**v) for tok, v in data.items()}
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"VALUATION_TOKENS 不是合法 JSON：{exc.msg}") from exc
+        if not isinstance(data, dict) or not data:
+            raise RuntimeError("VALUATION_TOKENS 必须是非空 JSON 对象：{\"token\": {\"user_id\": ..., \"tenant_id\": ..., \"role\": ...}}")
+        try:
+            return {tok: Principal(**v) for tok, v in data.items()}
+        except TypeError as exc:
+            raise RuntimeError(
+                "VALUATION_TOKENS 条目字段不合法：每个令牌必须包含 user_id / role / tenant_id（可选 display_name），"
+                f"实际解析失败：{exc}"
+            ) from exc
     if env == "prod":
         raise RuntimeError("生产环境必须通过环境变量 VALUATION_TOKENS 配置访问令牌，禁止使用内置演示 Token")
     return {tok: Principal(**v) for tok, v in DEFAULT_TOKENS.items()}
