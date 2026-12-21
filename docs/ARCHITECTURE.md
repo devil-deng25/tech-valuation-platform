@@ -72,11 +72,34 @@
 - 压测（`scripts/perf_ac05.py`，50 并发 × 500 次，单 worker）：服务端 P50 1.06ms / P95 2.25ms / P99 2.60ms、max 11.0ms，错误率 0%。
 - 多进程：`uvicorn --workers N` 可直接扩容；SQLite 已开 WAL，读并发良好；写并发放大需迁移 PostgreSQL。
 
-## 7. 演进路线（与 AC 对应）
+## 7. 容错与降级（AC-02）
+
+```
+请求 ──► 路由（同步 def，线程池）
+          │  依赖调用：db.connect / append_audit / save_idempotency / alerts.emit_alert
+          │  故障注入控制器（仅 dev/staging/CI；prod 设置即拒绝启动）
+          ▼
+    ┌─────────────────────────────┬──────────────────────────────────────┐
+    │ 可继续的降级（显式标记）      │ 不可继续的故障（fail-fast / fail-closed）│
+    │ 幂等存储失败 → X-Idempotency- │ 存储写锁/IO → 503 E3001 + Retry-After  │
+    │   Degraded: true             │ 审计不可写   → 503 E4001，业务同事务回滚 │
+    │ 告警通道挂起 → 后台线程        │ 计算超预算   → 504 E3002，不落业务记录   │
+    │ 数据源不可用 → 沿用旧快照      │ 参数损坏     → 启动即退出（fail-fast）    │
+    └─────────────────────────────┴──────────────────────────────────────┘
+```
+
+- 契约：稳定错误码 + `Retry-After`；不泄漏堆栈/路径/SQL；写操作与审计同事务（`db.create_evaluation_atomic` / `confirm_evaluation_atomic`）。
+- 注入语法：`VALUATION_FAULTS="kind[:value][:count]"`；`params_io | db_locked | db_io | audit_fail | idem_fail | alert_hang | calc_slow_ms`。
+- 上游数据源：`scripts/refresh_lpr.py::fetch_json` 3 次尝试 + 退避抖动 + 429 `Retry-After`；`validate_snapshot` 拒绝空/缺月/缺字段/越界；耗尽后沿用既有快照并写 `data_source_events.jsonl`。
+- DQ 门禁：`--strict` 遇到未豁免 high 问题不覆盖 `params_clean.json`。
+- 演练：`scripts/ac02_fault_injection.py`（14 类 × 3 次，含 `SIGKILL`）→ `var/ac02_result.json`；逐类证据见 [AC02_FAULT_INJECTION.md](AC02_FAULT_INJECTION.md)。
+
+## 8. 演进路线（与 AC 对应）
 
 | 阶段 | 内容 | 对应验收 |
 |---|---|---|
 | Phase 0-1（已完成） | 确定性引擎、数据流水线、API 底座、黄金用例、压测、权限矩阵 + 告警 | AC-01 / AC-04 / AC-05 |
-| Phase 2 | 故障注入开关与降级验证（依赖注入 + 故障注入测试集）；定时 ETL 与参数发布审批 | AC-02 |
+| Phase 1+（已完成） | 故障注入与降级（API 14 类进程级 + 数据源/DQ 9 类，×3 次） | AC-02 |
+| Phase 2 | 定时 ETL 与参数发布审批流、PostgreSQL 迁移；LLM/OCR/对象存储/报告渲染层的故障场景随 Phase 3-4 补齐 | AC-02 余项 |
 | Phase 3 | Agent 编排层（Plan-and-Solve + ReAct）、反思 L1/L2/L3、工具网关（鉴权/限流/幂等/审计） | AC-03 |
 | Phase 4 | 前端表单 + 报告渲染 + Playwright E2E | AC-06 |

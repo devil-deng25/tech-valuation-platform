@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)](pyproject.toml)
 [![data_version](https://img.shields.io/badge/data_version-params--2026.07.2-informational.svg)](data/clean/params_clean.json)
-[![tests](https://img.shields.io/badge/tests-162%20passed-brightgreen.svg)](tests)
+[![tests](https://img.shields.io/badge/tests-226%20passed-brightgreen.svg)](tests)
 
 把「一个能算的网页」改造成「**算得对、可追溯、可审计、可服务化、可被 Agent 安全调用**」的评估平台。
 
@@ -22,7 +22,8 @@
 | 权限矩阵（42 条规则，四维：角色/权限/资源归属/状态，默认拒绝） | `services/api/app/policy.py` | ✅ 越权 100% 拒绝 + 审计 + 告警 |
 | 黄金用例（AC-01） | `tests/golden/cases.json` | ✅ **67/67 对齐**（含中间量与步骤） |
 | 性能验收（AC-05） | `scripts/perf_ac05.py` | ✅ 服务端 **P95 = 2.25ms**（阈值 300ms） |
-| 自动化测试 | `packages/engine/tests/`、`services/api/tests/`、`tests/` | ✅ **162 项全绿** |
+| 故障注入与降级（AC-02） | `services/api/app/faults.py`、`services/api/app/errors.py`、`scripts/ac02_fault_injection.py` | ✅ **23 类 ×3 次 = 69 次全部按预期降级** |
+| 自动化测试 | `packages/engine/tests/`、`services/api/tests/`、`tests/` | ✅ **226 项全绿** |
 | CI / 容器化 / 一键脚本 | `.github/workflows/ci.yml`、`Dockerfile`、`Makefile` | ✅ |
 
 ---
@@ -75,20 +76,22 @@ valuation-platform/
 │       ├── patent_fees.py           # 年费分段累进（表驱动）+ 专利规费
 │       └── calculator.py            # 主流程：成本法 / 委外 + 定价 + steps + warnings
 ├── services/api/                    # FastAPI 服务（valuation-api）
-│   └── app/{main,security,policy,alerts,db,config}.py
+│   └── app/{main,security,policy,alerts,faults,errors,db,config}.py
 ├── scripts/
 │   ├── extract_legacy_data.py       # 旧 HTML → data/raw/legacy_params_v1.7.json
-│   ├── refresh_lpr.py               # LPR 勘误（权威快照，可离线复现）
-│   ├── run_dq_pipeline.py           # DQ 六类规则 + 豁免 → data/clean/
+│   ├── refresh_lpr.py               # LPR 勘误 + 上游重试/快照校验/降级（权威快照，可离线复现）
+│   ├── run_dq_pipeline.py           # DQ 六类规则 + 豁免 + --strict 发布门禁 → data/clean/
+│   ├── check_data_reproducible.py   # 数据层可复现语义校验（忽略时间戳）
 │   ├── generate_golden_cases.py     # 独立参考实现 → 67 组黄金用例
+│   ├── ac02_fault_injection.py      # AC-02 进程级故障演练（14 类 ×3 次，含 SIGKILL）
 │   └── perf_ac05.py                 # AC-05 压测（自带 uvicorn 起停）
 ├── data/
 │   ├── raw/                         # ODS：旧版原始参数 + LPR 权威快照 + 勘误后参数
 │   ├── quality/dq_waivers.json      # 已复核豁免清单（每条带理由与审批人）
 │   └── clean/                       # 引擎唯一消费层（params_clean.json + dq_issues.json）
-├── tests/                           # 黄金用例 + DQ 用例
-├── docs/                            # ARCHITECTURE / DATA_GOVERNANCE / API
-├── var/perf_ac05_result.json        # AC-05 结果留档
+├── tests/                           # 黄金用例 + DQ 用例 + 数据源韧性用例
+├── docs/                            # ARCHITECTURE / DATA_GOVERNANCE / API / AC02_FAULT_INJECTION
+├── var/                             # 验收留档：perf_ac05_result.json / ac02_result.json
 └── Dockerfile · docker-compose.yml · Makefile · LICENSE
 ```
 
@@ -153,6 +156,27 @@ data/clean/dq_issues.json           问题明细（含 waived 标记）
 
 端点、错误码、权限矩阵见 [docs/API.md](docs/API.md)；分层与调用链见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
+### 4.5 故障注入与降级（AC-02）
+
+故障注入是**可开关、不可带上线**的（`VALUATION_FAULTS` 仅 dev/staging/CI；`VALUATION_ENV=prod` 下设置即拒绝启动）。
+
+```bash
+make ac02     # 真实进程级演练：14 类 × 3 次，产出 var/ac02_result.json
+```
+
+| 契约 | 实现 |
+|---|---|
+| 稳定错误码 + `Retry-After`，禁止 500、不泄漏堆栈/路径/SQL | `E3001` 存储不可用 503、`E3002` 超预算 504、`E4001` 审计不可写 503、`E4002` 幂等存储 503；`sqlite3.OperationalError` 与兜底异常统一翻译 |
+| 写操作 fail-closed | 业务写入 + 审计**同事务**（`create_evaluation_atomic` / `confirm_evaluation_atomic`），审计不可写整体回滚 |
+| 降级必须显式标记 | 幂等存储不可用 → `X-Idempotency-Degraded: true`；数据源不可用 → 产出 `data_source_degraded: true` + `data_source_events.jsonl` |
+| 慢 ≠ 挂 | 同步路由交线程池；`calc_slow_ms` 只拖慢当次请求；告警通道挂起只在后台线程 |
+| 超预算中止 | `VALUATION_CALC_BUDGET_MS`（默认 0=不限）：超出 → 504 `E3002` + 审计 `outcome=timeout`，不落业务记录 |
+| 上游数据源韧性 | 3 次尝试、指数退避 + 抖动、429 遵守 `Retry-After`、非 JSON 视为瞬时故障；快照校验（空/缺月/缺字段/越界）拒绝覆盖；失败降级沿用既有快照 |
+| DQ 发布门禁 | `--strict` 下存在未豁免 high 问题 → 只落 `dq_issues.json`，**不覆盖** `params_clean.json`，退出码 1 |
+| 启动 fail-fast | 参数文件损坏 → 进程直接退出；prod 下注入开关 → 直接退出 |
+
+演练结果（`var/ac02_result.json`）：**进程级 14 类 × 3 次 = 42 次全部 PASS**（含 `SIGKILL` 重启恢复、重复提交 10 次幂等、审计不可写回滚、DB 写锁/IO、超预算）、**数据源/DQ 9 类 × 3 次全部 PASS**。逐类清单、断言与「规划 12 类 vs 本仓库 23 类」的逐项对照见 [docs/AC02_FAULT_INJECTION.md](docs/AC02_FAULT_INJECTION.md)。
+
 ---
 
 ## 5. 验收指标（AC-01 ~ AC-06）
@@ -160,7 +184,7 @@ data/clean/dq_issues.json           问题明细（含 waived 标记）
 | 编号 | 门槛 | 状态 | 证据 |
 |---|---|---|---|
 | AC-01 | 黄金用例 100% 对齐（评估值 + 定价 + 全部中间步骤） | ✅ **达成** | 67 组（`tests/golden/cases.json`），覆盖 7 类成果 × 3 类取得方式 × 3 类定价目的 × 8 个基准月 × 年费分段 4–13 年 × 规费附加 × 超寿命 × 过期参数；参考实现与引擎**互为独立**（不复用引擎代码） |
-| AC-02 | 故障注入 100% 按预期降级（≥10 类 ×3 次） | ⏳ 未开始 | Phase 2：依赖注入 + 故障开关 + fault-injection 测试集 |
+| AC-02 | 故障注入 100% 按预期降级（≥10 类 ×3 次） | ✅ **达成（当前适用范围）** | **23 类 × 3 次 = 69 次全部按预期降级**：进程级 14 类（`scripts/ac02_fault_injection.py`，含 `SIGKILL` 重启、10 次重复提交幂等、审计不可写 fail-closed、DB 写锁/IO、超预算 504、告警挂起）+ 数据源/DQ 9 类（超时重试退避抖动、5xx、429 `Retry-After`、非 JSON、缺月/schema 拒绝覆盖、降级沿用旧快照、DQ `--strict` 拦截发布）；逐类证据 `var/ac02_result.json` 与 [docs/AC02_FAULT_INJECTION.md](docs/AC02_FAULT_INJECTION.md)。**规划清单中 LLM/OCR/对象存储/报告渲染/Agent 检查点 5 类依赖尚未建设的层，不计入通过** |
 | AC-03 | 反思拦截 10 类注入错误 100% 命中 | ⏳ 未开始 | Phase 3：Agent 编排层 L1/L2/L3；本层已提供错误码与 `warnings` 作 L1 底座 |
 | AC-04 | 越权 100% 拒绝并告警（矩阵 ≥30 条） | ✅ **达成** | 42 条声明式规则（角色 × 权限 × 资源 × 归属 × 状态，默认拒绝）+ 越权审计 + 告警落库/日志/Webhook；用例覆盖 4 角色 × 10 权限 + 跨租户 + 状态维度 |
 | AC-05 | 单次计算 P95 < 300ms、P99 < 600ms、错误率 0% | ✅ **达成** | 50 并发 × 500 次：500/500 `200`，错误率 0%，服务端 **P50 1.06 / P95 2.25 / P99 2.60 / max 11.0 ms**（口径：处理器入口→响应体就绪，含计算+落库+序列化）；留档 `var/perf_ac05_result.json` |
@@ -184,7 +208,7 @@ data/clean/dq_issues.json           问题明细（含 waived 标记）
 | 阶段 | 内容 | 交付 |
 |---|---|---|
 | Phase 0-1（已完成） | 确定性内核、数据流水线、API 底座、黄金用例、压测、权限矩阵 + 告警 | AC-01 / AC-04 / AC-05 |
-| Phase 2 | 故障注入与降级（DB 闪断、参数缺失、审计写失败、下游超时）、定时 ETL、参数发布审批、PostgreSQL 迁移 | AC-02 |
+| Phase 2 | 故障注入与降级已在 Phase 1 落地（AC-02）；剩余：定时 ETL、参数发布审批流、PostgreSQL 迁移，以及 LLM/OCR/对象存储/报告渲染层的故障场景（随 Phase 3-4 补齐） | AC-02（已达成）/ AC-03 |
 | Phase 3 | Agent 编排（Plan-and-Solve + ReAct）、工具网关（鉴权/限流/幂等/超时/审计）、反思 L1/L2/L3 | AC-03 |
 | Phase 4 | 前端表单 + 报告渲染 + Playwright E2E | AC-06 |
 
@@ -192,7 +216,7 @@ data/clean/dq_issues.json           问题明细（含 waived 标记）
 
 ## 8. 已知限制（诚实声明）
 
-1. **AC-02 / AC-03 / AC-06 未实现**：当前是「确定性内核 + 服务化底座」，不是完整企业级平台。
+1. **AC-03 / AC-06 未实现**：当前是「确定性内核 + 数据治理 + 安全服务化底座 + 故障降级」，不是完整企业级平台；AC-02 的 5 类规划场景（LLM/OCR/对象存储/报告渲染/Agent 检查点）因对应层尚未建设而暂不适用，在 Phase 3-4 补齐。
 2. **两个模型假设沿用旧版口径**（为保持 100% 回归对齐，已作为 medium 告警显式提示）：① 「申请项数」同时作权利要求附加费与优先权费；② 软件著作权/自主开发的新技术/其他 沿用非发明专利费率表。业务确认后可拆字段并升模型版本。
 3. **2019-08 之前的 LPR 为旧版简化的统一基准利率口径**（4.85%），已标注 `benchmark_note`，未按历史分段还原。
 4. **演示 Token 与 SQLite 仅适用于本地/CI**：生产需注入 Token、迁移 PostgreSQL、开启 TLS。

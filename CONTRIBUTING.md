@@ -24,6 +24,9 @@ make perf       # AC-05 压测（自带 uvicorn 起停）
 | 黄金用例不可手改 | `tests/golden/cases.json` 由 `scripts/generate_golden_cases.py` 内的**独立参考实现**生成，禁止手工编辑期望值 |
 | 权限默认拒绝 | 新增端点必须同时在 `services/api/app/policy.py` 声明规则，并补越权用例 |
 | 审计不可断裂 | 任何写操作都要落 `audit_log`（哈希链），拒绝类操作落 `outcome=denied` |
+| 新增依赖必须可降级 | 任何外部依赖（DB/HTTP/LLM/对象存储）都要定义超时、重试、降级路径，并在 `faults.py` 注册故障类型 + 在 `test_fault_injection.py` 或 `test_data_source_resilience.py` 补「×3 次」断言 |
+| 写操作与审计同事务 | 新写接口用 `create_evaluation_atomic` 式事务，不允许「业务成功、审计失败」 |
+| 降级不得静默 | 允许继续的降级必须显式标记（响应头 / 产出字段 / 事件日志）；不允许的直接给稳定错误码 + `Retry-After` |
 
 ## 3. 修改计算口径的标准流程
 

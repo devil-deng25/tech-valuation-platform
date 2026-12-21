@@ -118,12 +118,30 @@ curl -s http://127.0.0.1:8000/api/v1/evaluations/calc \
 | — | 403 | 角色无权限（已落审计 + 告警） | 申请权限或换角色 |
 | — | 404 | 资源不存在或跨租户（掩蔽） | 确认 `tenant_id` 归属 |
 | — | 409 | 幂等冲突（同 key 不同请求体） / 状态冲突 | 换 `Idempotency-Key` 或查询当前状态 |
+| `E3001` | 503 | 存储层暂不可用（写锁 / IO 错误） | 按 `Retry-After` 重试；幂等键可安全重放 |
+| `E3002` | 504 | 计算耗时超出预算（`details.calc_ms` / `details.budget_ms`） | 重试或缩小输入范围 |
+| `E4001` | 503 | 审计不可写，写操作已 fail-closed 回滚 | 稍后重试；不得绕过审计 |
+| `E4002` | 503 | 幂等存储不可用（业务侧转为 `X-Idempotency-Degraded: true` 继续） | 调用方自行去重 |
+
+> 降级响应统一带 `Retry-After: 1`，且**不包含**堆栈、文件路径或 SQL 原文。完整降级契约见 [AC02_FAULT_INJECTION.md](AC02_FAULT_INJECTION.md)。
 
 ## 6. 幂等与追踪
 
 - `Idempotency-Key: <uuid>`：同键同体 → 回放首次结果并回 `X-Idempotent-Replay: true`；同键异体 → `409 IDEMPOTENCY_CONFLICT`；
 - `X-Request-Id: <uuid>`：不传则服务端生成，响应头与错误体均回显，可贯穿日志与审计；
 - 幂等键按 `(tenant_id, endpoint, key)` 隔离并持久化在 `idempotency_keys` 表；当前**未实现自动过期**（长期运行建议定期归档清理）。
+- 幂等存储写入失败时业务不失败：响应带 `X-Idempotency-Degraded: true`（调用方需自行去重）。
+- 同一 `Idempotency-Key` 重复提交 10 次 → 仅 1 条记录、9 次回放（AC-02 F12 已验证）。
+
+## 6.1 故障注入（仅 dev / staging / CI）
+
+```bash
+VALUATION_FAULTS="db_locked::1;calc_slow_ms:800:1" VALUATION_CALC_BUDGET_MS=300 PYTHONPATH=services/api .venv/bin/python -m uvicorn app.main:app --port 8000
+```
+
+- 语法 `kind[:value][:count]`，`count` 缺省 `always`；支持 `params_io`、`db_locked`、`db_io`、`audit_fail`、`idem_fail`、`alert_hang`、`calc_slow_ms`；
+- `VALUATION_ENV=prod` 下设置 `VALUATION_FAULTS` → 进程拒绝启动；
+- 启用时 `/healthz` 会多返回一个 `faults` 字段便于确认注入状态（非生产且启用时才出现）。
 
 ## 7. 权限矩阵（42 条规则，默认拒绝）
 

@@ -26,6 +26,8 @@
 | 告警 | 结构化日志 `SECURITY_ALERT` | 配 `VALUATION_ALERT_WEBHOOK` 或接入 SIEM / IM 机器人 |
 | 传输 | HTTP | 反向代理终结 TLS，强制 HSTS |
 | 输入 | Pydantic `extra=forbid` + 文本去标签限长 | 网关层追加 WAF 与请求体大小限制 |
+| 故障注入开关 | `VALUATION_FAULTS` 仅 dev/staging/CI 生效；`VALUATION_ENV=prod` 下设置即拒绝启动 | 保持 `VALUATION_ENV=prod`；演练只在独立预发环境做 |
+| 降级响应 | 统一错误码 `E3001/E3002/E4001/E4002` + `Retry-After`，不透出堆栈/路径/SQL | 反向代理层不要回显上游内部错误页 |
 
 ## 已知设计取舍
 
