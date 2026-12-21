@@ -17,6 +17,7 @@
 - **测试**：新增 `services/api/tests/test_security_tokens.py` 3 项（token 字段契约 / 误写 `subject_id` 可诊断报错 / 非对象拒绝），测试数 314 → **317**。
 - **修复（容器运行期）**：镜像补拷 `scripts/generate_golden_cases.py`（运行期 `reflect_check` 的 L2 交叉核验独立参考实现，缺失会导致所有评估被 High 级 `RF-L2-002-CROSS-ERR` 阻断）；CI compose 冒烟改为直接读取黄金用例 `G01` 输入并比对期望值 `1093.672188`（此前硬编码的 `items_count=4/implementation_times=4` 与黄金口径不一致）。
 - **修复**：`VALUATION_TOKENS` 示例字段统一为 `user_id`（此前 README/API 文档、`docker-compose.yml`、CI compose job 误写为 `subject_id`，prod 容器启动即 `TypeError` 崩溃重启）；`load_tokens` 对非法 JSON / 非对象 / 字段不符抛出可诊断的 `RuntimeError`。
+- **修复（构建上下文）**：`.dockerignore` 由整目录忽略 `scripts` 改为 `scripts/*` + `!scripts/generate_golden_cases.py`，否则 Dockerfile 显式 `COPY scripts/generate_golden_cases.py` 在构建时找不到文件（CI `docker` / `compose` job 失败根因）。
 - **版本**：`services/api` 0.4.0 → **0.4.1**（`pyproject.toml` 与 FastAPI `version`）；`ENGINE_VERSION=cost-2026.1`、`data_version=params-2026.07.2` 不变。
 
 ### Added

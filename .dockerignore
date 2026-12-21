@@ -8,7 +8,9 @@
 var
 data/raw
 tests
-scripts
+# 仅保留 L2 反思交叉核验的参考实现（Dockerfile 显式 COPY 该文件），其余脚本不进镜像
+scripts/*
+!scripts/generate_golden_cases.py
 docs
 *.md
 .env
