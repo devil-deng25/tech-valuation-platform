@@ -1,4 +1,4 @@
-.PHONY: help setup data test lint dq goldens api perf check docker clean
+.PHONY: help setup data test lint dq goldens api perf ac02 check docker clean
 PYTHON ?= .venv/bin/python
 PIP ?= .venv/bin/pip
 
@@ -10,6 +10,7 @@ help:
 	@echo "make lint     ruff 静态检查"
 	@echo "make dq       DQ 严格门禁（存在未豁免 high 级问题时失败）"
 	@echo "make perf     AC-05 压测（默认 500 次 / 50 并发）"
+	@echo "make ac02     AC-02 故障演练（进程级 14 类 × 3 次，含 SIGKILL）"
 	@echo "make check    lint + dq + test（CI 同款）"
 	@echo "make api      本地启动 API（http://127.0.0.1:8000/docs）"
 	@echo "make docker   构建并拉起容器（需 docker compose）"
@@ -38,6 +39,9 @@ dq:
 
 perf:
 	$(PYTHON) scripts/perf_ac05.py --total 500 --concurrency 50 --workers 1
+
+ac02:
+	$(PYTHON) scripts/ac02_fault_injection.py --trials 3
 
 check: lint data test
 	@echo "✅ lint + data + tests 全部通过"
