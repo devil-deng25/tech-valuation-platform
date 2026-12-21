@@ -12,12 +12,14 @@
   - 新增「数据源降级门禁」：`params_v1.8.json.source.data_source_degraded=true` 时直接失败告警，不再带着 degraded 标记进入后续/开 PR；
   - 新增「语义变更判定」（`scripts/etl_semantic_diff.py`）：递归剔除 `fetched_at / prepared_at / generated_at / raw_sha256 / lpr_snapshot_sha256` 等易变字段后再与 HEAD 比较，仅时间戳变化不开空 PR（并 `git checkout -- data/`）；
   - `checkout` 使用 `fetch-depth: 0`；PR 创建带 `--label etl` 的降级回退；PR 描述增加 `git diff --stat` 摘要。
-- **`Dockerfile`**：新增 `VALUATION_REPORTS_DIR=/data/reports`、`VALUATION_OBJECT_STORE_DIR=/data/objects`，使报告与对象存储写入挂载卷 `/data`（此前默认落在 `/app/var/*`，非 root 用户不可写）；`docker-compose.yml` 镜像标签 `0.2.0 → 0.4.0`。
+- **`Dockerfile`**：新增 `VALUATION_REPORTS_DIR=/data/reports`、`VALUATION_OBJECT_STORE_DIR=/data/objects`，使报告与对象存储写入挂载卷 `/data`（此前默认落在 `/app/var/*`，非 root 用户不可写）；`docker-compose.yml` 镜像标签 `0.2.0 → 0.4.1`。
 - **AC-02 回归**：`tests/test_data_source_resilience.py` 新增 2 项快照构建回归（改革前旧行剔除 + 同月多条优先 5Y 行），测试数 312 → **314**。
 - **测试**：新增 `services/api/tests/test_security_tokens.py` 3 项（token 字段契约 / 误写 `subject_id` 可诊断报错 / 非对象拒绝），测试数 314 → **317**。
 - **修复（容器运行期）**：镜像补拷 `scripts/generate_golden_cases.py`（运行期 `reflect_check` 的 L2 交叉核验独立参考实现，缺失会导致所有评估被 High 级 `RF-L2-002-CROSS-ERR` 阻断）；CI compose 冒烟改为直接读取黄金用例 `G01` 输入并比对期望值 `1093.672188`（此前硬编码的 `items_count=4/implementation_times=4` 与黄金口径不一致）。
 - **修复**：`VALUATION_TOKENS` 示例字段统一为 `user_id`（此前 README/API 文档、`docker-compose.yml`、CI compose job 误写为 `subject_id`，prod 容器启动即 `TypeError` 崩溃重启）；`load_tokens` 对非法 JSON / 非对象 / 字段不符抛出可诊断的 `RuntimeError`。
 - **修复（构建上下文）**：`.dockerignore` 由整目录忽略 `scripts` 改为 `scripts/*` + `!scripts/generate_golden_cases.py`，否则 Dockerfile 显式 `COPY scripts/generate_golden_cases.py` 在构建时找不到文件（CI `docker` / `compose` job 失败根因）。
+- **CI AC-05 门禁稳定性**：共享 runner 瞬时抢占会导致 P50 正常（~5ms）但 P95 尖刺（334ms），压测步骤在失败时以**原参数、原阈值**自动重试 1 次并输出 `::warning::`，不降低门禁标准。
+- **数据刷新（PR #2，已合并 `a0a278a`）**：月度 ETL 自动创建的刷新 PR 经语义校验（params 数值语义一致、`data_version` 仍为 `params-2026.07.2`）后 squash 合并——LPR 快照补齐 2019-08 的 `lpr_5y`，`dq_issues.json` 与 provenance 元数据同步更新。
 - **版本**：`services/api` 0.4.0 → **0.4.1**（`pyproject.toml` 与 FastAPI `version`）；`ENGINE_VERSION=cost-2026.1`、`data_version=params-2026.07.2` 不变。
 
 ### Added
