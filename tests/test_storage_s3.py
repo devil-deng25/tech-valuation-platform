@@ -266,6 +266,8 @@ def test_real_s3_minio_put_get_and_f20_compensation(tmp_path, monkeypatch):
         pending = db.list_outbox(db_path, status="pending")
         assert len(pending) == 1 and pending[0]["payload"]["report_id"] == report_id
         assert store.exists(report_id) is False
+        # 首次上传已消耗一次性故障；再注入一次故障，验证补偿达到上限后转死信
+        faults.configure("object_store_fail::1")
         assert reporting.drain_outbox(db_path, max_attempts=1)["dead"] == 1
         dl = db.list_dead_letters(db_path)[0]
         replay = c.post(f"/api/v1/dead-letters/{dl['id']}/replay", headers=ADMIN)
