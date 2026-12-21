@@ -4,16 +4,16 @@
   "original_file": "legacy_params_v1.7.json",
   "original_sha256": "391612519ede88840184f445c83ca745a254f94c09aa931675416adfbc7faef6",
   "lpr_snapshot": "eastmoney_lpr_snapshot.json",
-  "lpr_snapshot_sha256": "ee29bac8c16e4c77df5c94db7368b1edaea206364cccaddbd7fedd29a35bd7a5",
+  "lpr_snapshot_sha256": "0a8b8366d5b8cabe1b4f5ccc3566bbb20e5a2b1dd917d83fbcc66e31fe829aa3",
   "lpr_source": {
    "name": "东方财富数据中心 RPTA_WEB_RATE（LPR 1Y/5Y 报价）",
    "url": "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPTA_WEB_RATE&columns=ALL&sortColumns=TRADE_DATE&sortTypes=-1&token=894050c76af8597a853f5b408b759f5d&pageSize=500&pageNumber=",
-   "fetched_at": "2026-12-20T04:32:23.577399+00:00",
-   "row_count": 1578,
-   "months": 88,
+   "fetched_at": "2026-12-21T07:32:15.476219+00:00",
+   "row_count": 1579,
+   "months": 89,
    "range": [
     "2019-08",
-    "2026-11"
+    "2026-12"
    ]
   },
   "lpr_rule": "2019-08 起替换为公开 5Y LPR 报价；2019-08 前保留旧版贷款基准利率口径",
@@ -37,10 +37,10 @@
     "source": "eastmoney_lpr"
    }
   ],
-  "replaced_months": 83,
+  "replaced_months": 84,
   "data_source_degraded": false,
   "data_source_degraded_reason": null,
-  "prepared_at": "2026-12-21T02:20:22.689178+00:00"
+  "prepared_at": "2026-12-21T07:32:15.477363+00:00"
  },
  "params": {
   "price_index": {
