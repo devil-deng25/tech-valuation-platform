@@ -25,7 +25,7 @@
 | **可观测性**（Prometheus 指标 + OpenTelemetry span + Grafana 看板 + 告警规则 + Runbook） | `services/api/app/{metrics,otel}.py`、`deploy/`、`docs/OBSERVABILITY.md` | ✅ `/metrics`、`/healthz` 后端状态、traceparent 透传（P1-7） |
 | **审计与补偿加固**（outbox 积压/超龄告警 + 死信重放 + 审计归档校验/外部锚） | `services/api/app/reporting.py`、`scripts/audit_archive_verify.py`、`audit-verify.yml` | ✅ 仅 admin 重放、租户校验、失败保留原因（P1-8） |
 | **安全工程化**（pip-audit / CodeQL / gitleaks / Dependabot + 50 恶意×10 类红队语料） | `.github/workflows/security.yml`、`.github/dependabot.yml`、`tests/fixtures/redteam_docs.jsonl` | ✅ 注入命中行全量剥离、完整威胁模型见 `SECURITY.md`（P1-9） |
-| **SSO 与企业存储**（OIDC/JWT：JWKS URL 或离线文件、hybrid 过渡；对象存储 local / S3·MinIO·OSS） | `services/api/app/{security,storage}.py` | ✅ 18 项认证测试 + S3 适配器/真实 MinIO CI 回归（P1-10） |
+| **SSO 与企业存储**（OIDC/JWT：JWKS URL 或离线文件、hybrid 过渡；对象存储 local / S3·MinIO·OSS） | `services/api/app/{security,storage}.py` | ✅ 18 项认证测试 + S3 适配器/真实 S3 端点 CI 回归（P1-10） |
 | **反思机制**（L1 规则 + L2 交叉校验，High 一票否决，≤2 次重试后阻断转人工） | `services/api/app/reflection.py` | ✅ AC-03 **30/30 命中（100%）**，误报 1.59% |
 | **前端与报告**（静态 HTML/JS 由 FastAPI 托管 + Jinja2 报告渲染 + Playwright E2E） | `services/api/static/`、`services/api/app/reporting.py` | ✅ AC-06 **20/20 通过，E2E P95 155.8ms** |
 | **Phase 2 遗留**（定时 ETL、参数发布双人审批、PostgreSQL、提示注入防护） | `.github/workflows/etl.yml`、`param_releases`、`app/pg.py`、`doc_extract.py` | ✅ |
