@@ -1,0 +1,67 @@
+name: Audit Archive Verify
+
+# P1-8：审计链定期归档校验（每周一 03:00 UTC + 手动触发）
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 安装依赖
+        run: pip install -q -e packages/engine -e "services/api[dev]"
+      - name: 审计归档脚本离线自检（链篡改/清单篡改检测）
+        run: python scripts/audit_archive_verify.py --self-test
+      - name: 审计/补偿加固测试
+        run: pytest -q tests/test_audit_ops.py
+
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 安装依赖
+        run: pip install -q -e packages/engine -e "services/api[postgres]"
+      - name: 生产审计链归档校验（需配置 secrets.VALUATION_AUDIT_DB_URL）
+        env:
+          AUDIT_DB_URL: ${{ secrets.VALUATION_AUDIT_DB_URL }}
+          AUDIT_ANCHOR_HMAC_KEY: ${{ secrets.VALUATION_AUDIT_ANCHOR_HMAC_KEY }}
+          AUDIT_ARCHIVE_COPY_CMD: ${{ vars.VALUATION_AUDIT_ARCHIVE_COPY_CMD }}
+          AUDIT_ARCHIVE_DIR: var/audit_archive
+        run: |
+          set -euo pipefail
+          if [ -z "${AUDIT_DB_URL:-}" ]; then
+            echo "::notice::未配置 secrets.VALUATION_AUDIT_DB_URL，跳过生产审计归档（自检任务已覆盖脚本正确性）"
+            exit 0
+          fi
+          export VALUATION_AUDIT_ANCHOR_HMAC_KEY="${AUDIT_ANCHOR_HMAC_KEY:-}"
+          export VALUATION_AUDIT_ARCHIVE_COPY_CMD="${AUDIT_ARCHIVE_COPY_CMD:-}"
+          EXTRA=""
+          if [ -n "${VALUATION_AUDIT_ARCHIVE_COPY_CMD:-}" ]; then EXTRA="--external-copy"; fi
+          python scripts/audit_archive_verify.py --db "$AUDIT_DB_URL" --archive-dir "$AUDIT_ARCHIVE_DIR" \
+            --require-nonempty --out "$AUDIT_ARCHIVE_DIR/verify_report.json" $EXTRA
+      - name: 留档归档清单与校验报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-archive-${{ github.run_id }}
+          path: |
+            var/audit_archive/latest.json
+            var/audit_archive/verify_report.json
+            var/audit_archive/audit_archive_*.json
+            var/audit_archive/audit_archive_FAILED_*.json
+          if-no-files-found: ignore
+          retention-days: 365

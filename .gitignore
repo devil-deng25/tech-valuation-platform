@@ -15,6 +15,8 @@ dist/
 htmlcov/
 
 # Runtime data（压测/本地库不入库；var/perf_ac05_result.json 需要留档，故不忽略整个 var/）
+var/param_candidates/
+var/multiworker_result.json
 var/*.db
 var/*.db-wal
 var/*.db-shm
@@ -41,3 +43,6 @@ var/object_store/
 var/reports/
 var/*.ckpt.sqlite*
 var/*.ckpt.sqlite-*
+
+# P1-8 本地审计归档产物
+var/audit_archive/

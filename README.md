@@ -4,9 +4,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)](pyproject.toml)
 [![data_version](https://img.shields.io/badge/data_version-params--2026.07.2-informational.svg)](data/clean/params_clean.json)
-[![tests](https://img.shields.io/badge/tests-317%20passed-brightgreen.svg)](tests)
+[![tests](https://img.shields.io/badge/tests-436%20passed%20%7C%205%20skipped-brightgreen.svg)](tests)
 
-把「一个能算的网页」改造成「**算得对、可追溯、可审计、可服务化、可被 Agent 安全调用**」的评估平台。
+把「一个能算的网页」改造成「**算得对、可追溯、可审计、可服务化、可被 Agent 安全调用、可多 worker 上线运行**」的评估平台。v0.5.0 完成企业上线硬化（P1）：多 worker 状态外置、参数发布门禁闭环、可观测性、审计归档与死信重放、安全工程化、OIDC/SSO 与 S3 对象存储。
 
 > 起点是一个 WorkBuddy 分享版单文件 HTML（《科技成果评估_成本法自动测算工具 v1.7》，内嵌 45KB JS + 硬编码参数表）。本仓库是把它工程化的落地实现：确定性计算内核 + 数据治理闭环 + FastAPI 服务 + 权限矩阵与安全告警 + **LangGraph Agent 编排（Plan-and-Solve + ReAct）+ 反思硬门槛（L1 规则 + L2 交叉校验）+ 报告渲染与轻量前端** + 可验收的测试资产。
 
@@ -18,16 +18,22 @@
 |---|---|---|
 | 确定性计算引擎（纯函数 / 零 IO / 全程 `Decimal`） | `packages/engine/` | ✅ 覆盖 3 类取得方式 × 3 类定价目的 × 7 类成果 |
 | 数据治理闭环（ODS → 勘误 → DQ → Clean，带版本与血缘） | `scripts/`、`data/` | ✅ 质量状态 `passed`（9 条已复核豁免） |
-| API 服务（FastAPI，25 个端点，SQLite / **PostgreSQL 16** 双后端 + 哈希链审计 + 幂等） | `services/api/` | ✅ |
+| API 服务（FastAPI，29 个端点，SQLite / **PostgreSQL 16** 双后端 + 哈希链审计 + 幂等） | `services/api/` | ✅ |
 | **Agent 编排**（LangGraph StateGraph：Plan-and-Solve → ReAct 工具调用 → 反思 → 报告） | `services/api/app/{orchestrator,planner,reflection,gateway,llm,doc_extract,reporting}.py` | ✅ 检查点续跑 + 熔断 + 工具鉴权/限流/超时 |
+| **多 worker 状态外置**（Redis Lua 滑动窗口限流 + PostgreSQL `PostgresSaver` 检查点） | `services/api/app/{limiter,orchestrator}.py` | ✅ 双 worker SIGKILL 续跑 + 共享限流（P1-5） |
+| **参数发布门禁闭环**（DQ 严格门禁 + 67 黄金用例重算对齐 + 差异报告 + 生效窗口/撤回） | `services/api/app/param_pipeline.py`、`scripts/param_release_check.py`、`etl.yml` | ✅ 双人复核后自动门禁（P1-6） |
+| **可观测性**（Prometheus 指标 + OpenTelemetry span + Grafana 看板 + 告警规则 + Runbook） | `services/api/app/{metrics,otel}.py`、`deploy/`、`docs/OBSERVABILITY.md` | ✅ `/metrics`、`/healthz` 后端状态、traceparent 透传（P1-7） |
+| **审计与补偿加固**（outbox 积压/超龄告警 + 死信重放 + 审计归档校验/外部锚） | `services/api/app/reporting.py`、`scripts/audit_archive_verify.py`、`audit-verify.yml` | ✅ 仅 admin 重放、租户校验、失败保留原因（P1-8） |
+| **安全工程化**（pip-audit / CodeQL / gitleaks / Dependabot + 50 恶意×10 类红队语料） | `.github/workflows/security.yml`、`.github/dependabot.yml`、`tests/fixtures/redteam_docs.jsonl` | ✅ 注入命中行全量剥离、完整威胁模型见 `SECURITY.md`（P1-9） |
+| **SSO 与企业存储**（OIDC/JWT：JWKS URL 或离线文件、hybrid 过渡；对象存储 local / S3·MinIO·OSS） | `services/api/app/{security,storage}.py` | ✅ 18 项认证测试 + S3 适配器/真实 MinIO CI 回归（P1-10） |
 | **反思机制**（L1 规则 + L2 交叉校验，High 一票否决，≤2 次重试后阻断转人工） | `services/api/app/reflection.py` | ✅ AC-03 **30/30 命中（100%）**，误报 1.59% |
 | **前端与报告**（静态 HTML/JS 由 FastAPI 托管 + Jinja2 报告渲染 + Playwright E2E） | `services/api/static/`、`services/api/app/reporting.py` | ✅ AC-06 **20/20 通过，E2E P95 155.8ms** |
 | **Phase 2 遗留**（定时 ETL、参数发布双人审批、PostgreSQL、提示注入防护） | `.github/workflows/etl.yml`、`param_releases`、`app/pg.py`、`doc_extract.py` | ✅ |
-| 权限矩阵（164 条矩阵规则，四维：角色/权限/资源归属/状态，默认拒绝；含 Agent/报告/工具权限） | `services/api/app/policy.py` | ✅ 越权 100% 拒绝 + 审计 + 告警 |
+| 权限矩阵（170 条矩阵规则，四维：角色/权限/资源归属/状态，默认拒绝；含 Agent/报告/工具/死信重放权限） | `services/api/app/policy.py` | ✅ 越权 100% 拒绝 + 审计 + 告警 |
 | 黄金用例（AC-01） | `tests/golden/cases.json` | ✅ **67/67 对齐**（含中间量与步骤） |
 | 性能验收（AC-05） | `scripts/perf_ac05.py` | ✅ 服务端 **P95 = 2.25ms**（阈值 300ms） |
 | 故障注入与降级（AC-02） | `services/api/app/faults.py`、`services/api/app/errors.py`、`scripts/ac02_fault_injection.py` | ✅ **30 类 ×3 次 = 90 次全部按预期降级**（进程级 21 类 + 数据源/DQ 9 类） |
-| 自动化测试 | `packages/engine/tests/`、`services/api/tests/`、`tests/` | ✅ **317 项全绿**（PG 集成 3 项在配置 `VALUATION_TEST_PG_DSN` 时执行） |
+| 自动化测试 | `packages/engine/tests/`、`services/api/tests/`、`tests/` | ✅ **436 passed / 5 skipped**（441 项收集；PG 集成 4 项与真实 MinIO 1 项在 CI 专项 job 执行） |
 | CI / 容器化 / 一键脚本 | `.github/workflows/ci.yml`、`Dockerfile`、`Makefile` | ✅ |
 
 ---
@@ -37,10 +43,19 @@
 ```bash
 git clone https://github.com/devil-deng25/tech-valuation-platform.git
 cd tech-valuation-platform
-make setup     # 建 venv、装 engine + api + 测试/lint 依赖
+make setup     # 建 venv、装 engine + api + 测试/lint/可选能力依赖
 make check     # ruff + 数据层重放（DQ 严格门禁）+ 全量 pytest
 make api       # http://127.0.0.1:8000/docs
 ```
+
+> 手动安装可选能力：`pip install -e "services/api[postgres,redis,observability,auth,s3]"`（默认安装仍以 SQLite + 本地存储 + 静态 Token 运行）。本地一键验收新增能力：
+>
+> ```bash
+> .venv/bin/pytest -q tests/test_multiworker_state.py tests/test_param_release_pipeline.py tests/test_observability.py \
+>   tests/test_audit_ops.py tests/test_oidc_auth.py tests/test_storage_s3.py tests/test_redteam_corpus.py
+> VALUATION_TEST_PG_DSN=postgresql:///valuation_test .venv/bin/python scripts/verify_multiworker.py
+> .venv/bin/python scripts/audit_archive_verify.py --self-test
+> ```
 
 调一次测算：
 
@@ -72,6 +87,8 @@ curl -s localhost:8000/api/v1/agent/runs \
 ```bash
 export VALUATION_TOKENS='{"s3cr3t-admin":{"user_id":"u-admin","tenant_id":"t-acme","role":"admin"}}'
 docker compose up --build     # http://localhost:8000
+# 可选 profile：--profile state（Redis）、--profile s3（MinIO）、--profile obs（Prometheus + Grafana）
+docker compose --profile obs up -d --build   # http://localhost:3000 看板 / http://localhost:9090 告警
 ```
 
 > 需要 `make`？Windows 可用 `docker compose` 或手动执行 `Makefile` 里的命令。详细接口见 [docs/API.md](docs/API.md)。
@@ -94,6 +111,7 @@ valuation-platform/
 ├── services/api/                    # FastAPI 服务（valuation-api）
 │   ├── app/{main,security,policy,alerts,faults,errors,db,config,pg}.py
 │   ├── app/{orchestrator,planner,gateway,reflection,llm,doc_extract,reporting}.py
+│   ├── app/{limiter,metrics,otel,param_pipeline,storage}.py   # P1 企业上线硬化
 │   └── static/                      # 轻量前端（HTML/JS，由 FastAPI 托管于 /ui/）
 ├── scripts/
 │   ├── extract_legacy_data.py       # 旧 HTML → data/raw/legacy_params_v1.7.json
@@ -105,15 +123,19 @@ valuation-platform/
 │   ├── ac03_catalog.py              # AC-03 10 类注入错误 ×3 变体目录 + 补丁栈
 │   ├── ac03_reflection.py           # AC-03 反思命中率演练（30 例 + 误报率检查）
 │   ├── e2e_ac06.py                  # AC-06 Playwright 端到端（真实 uvicorn + Chromium）
-│   └── perf_ac05.py                 # AC-05 压测（自带 uvicorn 起停）
+│   ├── perf_ac05.py                 # AC-05 压测（自带 uvicorn 起停）
+│   ├── verify_multiworker.py        # P1-5 多 worker 状态外置验收（Redis 限流 + PG 检查点 + SIGKILL 续跑）
+│   ├── param_release_check.py       # P1-6 参数发布候选门禁 CLI
+│   └── audit_archive_verify.py      # P1-8 审计归档清单校验（哈希链 + SHA-256 + HMAC 锚）
 ├── data/
 │   ├── raw/                         # ODS：旧版原始参数 + LPR 权威快照 + 勘误后参数
 │   ├── quality/dq_waivers.json      # 已复核豁免清单（每条带理由与审批人）
 │   └── clean/                       # 引擎唯一消费层（params_clean.json + dq_issues.json）
 ├── tests/                           # 黄金用例 + DQ + 数据源韧性 + Agent 编排 + AC-03 + 提示注入
-├── docs/                            # ARCHITECTURE / DATA_GOVERNANCE / API / AC02 / AC03 / AC06
-├── var/                             # 验收留档：perf / ac02 / ac03 / ac06 结果 JSON
-├── .github/workflows/               # ci.yml（test/perf/ac02/ac03/ac06/postgres/compose/docker）+ etl.yml（月度 ETL）
+├── deploy/                          # Prometheus 规则 / Grafana 看板 / compose 观测栈
+├── docs/                            # ARCHITECTURE / DATA_GOVERNANCE / API / OBSERVABILITY / AC02 / AC03 / AC06
+├── var/                             # 验收留档：perf / ac02 / ac03 / ac06 / 多 worker 结果 JSON
+├── .github/workflows/               # ci.yml（test/security 相关 job/etl/audit-verify）+ security.yml + audit-verify.yml
 └── Dockerfile · docker-compose.yml · Makefile · LICENSE
 ```
 
@@ -168,12 +190,14 @@ data/clean/dq_issues.json           问题明细（含 waived 标记）
 
 | 机制 | 说明 |
 |---|---|
-| 认证 | Bearer Token → `Principal(user_id, tenant_id, role)`；`VALUATION_ENV=prod` 下禁用演示 Token，缺失 `VALUATION_TOKENS` 即启动失败 |
-| 授权 | `policy.POLICY_MATRIX` 164 条矩阵规则（v0.3.0 为 42 条，v0.4.0 扩展 agent / report / tool / approve 权限），四维匹配，**默认拒绝**；越权 → 403 + 审计 `outcome=denied` + `SECURITY_ALERT` |
+| 认证 | Bearer Token → `Principal(user_id, tenant_id, role)`；`VALUATION_ENV=prod` 下禁用演示 Token，缺失 `VALUATION_TOKENS` 即启动失败；P1-10 支持 `VALUATION_AUTH_MODE=token|oidc|hybrid`（OIDC/JWT 校验签名、`iss/aud/exp/sub`、算法白名单、角色与租户声明，JWKS URL 或离线文件） |
+| 授权 | `policy.POLICY_MATRIX` 170 条矩阵规则（v0.3.0 为 42 条，v0.4.0 扩展 agent / report / tool / approve 权限，v0.5.0 新增 `dead_letter:replay`），四维匹配，**默认拒绝**；越权 → 403 + 审计 `outcome=denied` + `SECURITY_ALERT` |
 | 隔离 | 跨租户 404（掩蔽存在性）；同租户非本人 analyst 403 |
 | 审计 | `audit_log` 用 `prev_hash → entry_hash` SHA-256 链，`GET /api/v1/audit-logs` 直接返回链校验结果 |
 | 幂等 | `Idempotency-Key` + 请求体规范化哈希；同键同体回放（`X-Idempotent-Replay`），同键异体 409 |
-| 追踪 | `X-Request-Id` 贯穿日志、错误体与审计 |
+| 追踪 | `X-Request-Id` 贯穿日志、错误体与审计；HTTP 响应统一带 `X-Elapsed-Ms`；OTel 启用时带 `X-Trace-Id`（32 位 trace-id）并透传 `traceparent` |
+| 可观测 | `GET /metrics`（Prometheus，可选 `VALUATION_METRICS_TOKEN`）、OTel span、`/healthz` 暴露 `limiter_backend / checkpointer_backend / auth_mode / object_store`；看板与 SLO 告警见 [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) |
+| 补偿与取证 | outbox 积压/超龄/死信系统级告警；死信仅 admin 可重放（`dead_letter:replay`，租户校验 + 审计 + 失败告警）；审计归档校验脚本支持 HMAC 锚与外部复制钩子 |
 | 并发 | 路由为同步 `def`，由线程池调度；避免同步计算/DB 写入阻塞事件循环 |
 
 端点、错误码、权限矩阵见 [docs/API.md](docs/API.md)；分层与调用链见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
@@ -255,7 +279,7 @@ POST /api/v1/agent/runs
 | AC-01 | 黄金用例 100% 对齐（评估值 + 定价 + 全部中间步骤） | ✅ **达成** | 67 组（`tests/golden/cases.json`），覆盖 7 类成果 × 3 类取得方式 × 3 类定价目的 × 8 个基准月 × 年费分段 4–13 年 × 规费附加 × 超寿命 × 过期参数；参考实现与引擎**互为独立**（不复用引擎代码） |
 | AC-02 | 故障注入 100% 按预期降级（≥10 类 ×3 次） | ✅ **达成** | **30 类 × 3 次 = 90 次全部按预期降级**：进程级 21 类（`scripts/ac02_fault_injection.py`，含 Agent 层 LLM 超时/5xx/非法 JSON 模板回退、OCR 失败、报告渲染超时、对象存储 outbox 补偿、Agent 第 3 步 `os._exit(9)` 断点续跑、`SIGKILL` 重启、10 次重复提交幂等、审计 fail-closed、DB 写锁/IO、超预算 504、告警挂起）+ 数据源/DQ 9 类（超时重试退避抖动、5xx、429 `Retry-After`、非 JSON、缺月/schema 拒绝覆盖、降级沿用旧快照、DQ `--strict` 拦截发布）；逐类证据 `var/ac02_result.json` 与 [docs/AC02_FAULT_INJECTION.md](docs/AC02_FAULT_INJECTION.md) |
 | AC-03 | 反思拦截 10 类注入错误 100% 命中 | ✅ **达成** | 10 类 × 3 变体 = **30/30 命中（100%）**，全部 High + `blocked` + `reflection_log` 留痕 + 无评估/报告；误报 **1/63 = 1.59%**（≤5%）；证据 `var/ac03_result.json`、[docs/AC03_REFLECTION.md](docs/AC03_REFLECTION.md) |
-| AC-04 | 越权 100% 拒绝并告警（矩阵 ≥30 条） | ✅ **达成** | 164 条声明式矩阵规则（角色 × 权限 × 资源 × 归属 × 状态，默认拒绝）+ 越权审计 + 告警落库/日志/Webhook；用例覆盖 4 角色 × 10 权限 + 跨租户 + 状态维度；工具网关层另有逐工具鉴权 + 参数发布自批 409 + `SELF_APPROVAL_FORBIDDEN` 告警 |
+| AC-04 | 越权 100% 拒绝并告警（矩阵 ≥30 条） | ✅ **达成** | 170 条声明式矩阵规则（角色 × 权限 × 资源 × 归属 × 状态，默认拒绝）+ 越权审计 + 告警落库/日志/Webhook；用例覆盖 4 角色 × 10 权限 + 跨租户 + 状态维度；工具网关层另有逐工具鉴权 + 参数发布自批 409 + `SELF_APPROVAL_FORBIDDEN` 告警 |
 | AC-05 | 单次计算 P95 < 300ms、P99 < 600ms、错误率 0% | ✅ **达成** | 50 并发 × 500 次：500/500 `200`，错误率 0%，服务端 **P50 1.06 / P95 2.25 / P99 2.60 / max 11.0 ms**（口径：处理器入口→响应体就绪，含计算+落库+序列化）；留档 `var/perf_ac05_result.json` |
 | AC-06 | 端到端 < 60s P95 | ✅ **达成** | 真实浏览器 → FastAPI → LangGraph → 渲染报告 → 下载：**20/20 通过，E2E P50 106.6 / P95 155.8 / max 303.7 ms**（阈值 60s，纯表单目标 10s）；报告 `X-Report-Sha256` 校验通过；阻断路径正确；证据 `var/ac06_result.json`、[docs/AC06_E2E.md](docs/AC06_E2E.md) |
 
@@ -281,7 +305,8 @@ POST /api/v1/agent/runs
 | Phase 2（已完成） | 定时 ETL（`.github/workflows/etl.yml` + `make etl`）、参数发布双人审批流、PostgreSQL 16 适配（`VALUATION_DB_URL`）、提示注入防护（10 类） | Phase 2 遗留 |
 | Phase 3（已完成） | Agent 编排（LangGraph：Plan-and-Solve + ReAct）、工具网关（鉴权/限流/幂等/超时/审计）、反思 L1+L2（L3 LLM 复核为可选增强） | AC-03 |
 | Phase 4（已完成） | 轻量静态前端（FastAPI 托管 `/ui/`）+ Jinja2 报告渲染 + 对象存储/outbox + Playwright E2E | AC-06 |
-| 后续可选 | LLM 语义反思 L3、PDF 报告导出、文档 OCR 抽取适配器（已留接口 `doc_extract`）、OIDC/SSO、数据契约增量 | — |
+| Phase 5 / P1（已完成，v0.5.0） | 多 worker 状态外置（Redis 限流 + PostgreSQL 检查点）、参数发布门禁闭环、Prometheus/OTel/Grafana 可观测性、审计归档与死信重放、安全工程化（依赖/静态/密钥扫描 + 红队语料）、OIDC/SSO 与 S3 对象存储 | 企业上线硬化 |
+| 后续可选 | LLM 语义反思 L3（语义复核）、PDF 报告导出、文档 OCR 抽取适配器（已留接口 `doc_extract`）、数据契约增量、WORM/可信时间戳外部存证 | — |
 
 ---
 
@@ -292,7 +317,7 @@ POST /api/v1/agent/runs
 3. **外部 LLM 仅用于规划与抽取，不参与数值计算**：计算永远由确定性内核完成；LLM 故障自动模板回退，不影响出数口径。
 4. **两个模型假设沿用旧版口径**（为保持 100% 回归对齐，已作为 medium 告警显式提示）：① 「申请项数」同时作权利要求附加费与优先权费；② 软件著作权/自主开发的新技术/其他 沿用非发明专利费率表。业务确认后可拆字段并升模型版本。
 5. **2019-08 之前的 LPR 为旧版简化的统一基准利率口径**（4.85%），已标注 `benchmark_note`，未按历史分段还原。
-6. **演示 Token、SQLite 与静态目录存储仅适用于本地/CI**：生产需注入 Token、设置 `VALUATION_DB_URL` 走 PostgreSQL、对象存储替换为 S3/OSS、开启 TLS。
+6. **演示 Token、SQLite 与本地目录存储仅适用于本地/CI**：生产必须设置 `VALUATION_ENV=prod` 并注入 `VALUATION_TOKENS` 或接入 OIDC；设置 `VALUATION_DB_URL` / `VALUATION_CHECKPOINT_BACKEND=postgres` 走 PostgreSQL；设置 `VALUATION_OBJECT_STORE=s3` 使用 S3/OSS/MinIO；多 worker 配置 `VALUATION_REDIS_URL`；开启 TLS、`/metrics` 鉴权与审计归档外部锚，详见 [SECURITY.md](SECURITY.md)。
 7. **参数表来源**：原始参数表从公开分享版单文件 HTML 抽取，仅用于工程演示与算法回归；原始 HTML 未随仓库分发，其版权归原作者。**本仓库不构成任何资产评估或投资建议**（见 [LICENSE](LICENSE) 末尾提示）。
 
 ---

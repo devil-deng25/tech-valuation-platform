@@ -1,0 +1,104 @@
+name: Security
+
+# P1-9 安全工程化：依赖漏洞扫描（pip-audit）+ 静态分析（CodeQL）+ 密钥扫描（gitleaks）+ 红队语料回归
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "30 2 * * 1"   # 每周一 02:30 UTC 定期扫描（即使无代码变更）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pip-audit:
+    name: 依赖漏洞扫描（pip-audit）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: 安装依赖与 pip-audit
+        run: |
+          python -m pip install -q --upgrade pip pip-audit
+          pip install -q -e packages/engine -e "services/api[dev,postgres,redis,observability,auth,s3]"
+      - name: 扫描已安装依赖的已知漏洞（OSV / PyPI Advisory）
+        env:
+          PIP_AUDIT_IGNORE_VULNS: ${{ vars.PIP_AUDIT_IGNORE_VULNS }}
+        run: |
+          set -euo pipefail
+          ARGS=()
+          for vid in ${PIP_AUDIT_IGNORE_VULNS:-}; do
+            echo "::warning::显式忽略漏洞 $vid（请确认已在 SECURITY.md 记录缓解期限）"
+            ARGS+=(--ignore-vuln "$vid")
+          done
+          pip-audit --progress-spinner off --skip-editable --desc "${ARGS[@]}"
+
+  codeql:
+    name: 静态代码分析（CodeQL / Python）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: python
+          queries: security-extended
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@v3
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:python"
+
+  secret-scan:
+    name: 密钥泄露扫描（gitleaks）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "true"
+
+  redteam-corpus:
+    name: 提示注入红队语料（≥50 条恶意 + 良性不误报）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: 安装依赖
+        run: |
+          python -m pip install -q --upgrade pip
+          pip install -q -e packages/engine -e "services/api[dev]"
+      - name: 红队语料回归
+        run: pytest -q tests/test_redteam_corpus.py tests/test_prompt_injection.py

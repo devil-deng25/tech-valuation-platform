@@ -45,6 +45,8 @@ PERMISSION_SPECS: list[tuple[str, str, str]] = [
     ("eval:approve", "evaluation", "tenant"),
     ("param:approve", "param", "tenant"),
     ("tool_call:read", "tool_call_log", "tenant"),
+    # ---- P1-8：死信重放（高权限运维动作，仅 admin） ----
+    ("dead_letter:replay", "dead_letter", "tenant"),
 ]
 
 _READ_TOOLS = {

@@ -2,6 +2,51 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.5.0] - 2026-12-21
+
+**企业上线硬化（P1-5 ~ P1-10）**：多 worker 状态外置、参数发布门禁闭环、可观测性、审计归档与死信重放、安全工程化、OIDC/SSO 与 S3 对象存储。默认安装仍以 SQLite + 本地存储 + 静态 Token 运行，新能力全部通过可选 extras 装配。
+
+### Added
+
+#### P1-5 多 worker 状态外置
+- `services/api/app/limiter.py`：`SlidingWindowLimiter`（进程内）与 `RedisSlidingWindowLimiter`（Lua ZSET 滑动窗口）；`build_limiter()` 读取 `VALUATION_REDIS_URL`，Redis 不可用时自动降级内存并计数 `valuation_rate_limit_degraded_total`。
+- `services/api/app/orchestrator.py`：`AgentRuntime(checkpoint_backend=, checkpoint_dsn=)` 支持 PostgreSQL `PostgresSaver`（`langgraph-checkpoint-postgres` + `ConnectionPool`；`VALUATION_CHECKPOINT_BACKEND/DSN/POOL_SIZE`；显式 PG 失败 fail-fast，自动推断失败降级 SQLite）。
+- `scripts/verify_multiworker.py`：验收脚本（Redis 共享限流合计放行 2 次；双 worker 进程 `agent_crash_step:3` 硬杀后续跑成功、评估不重复、审计链有效）；`tests/test_multiworker_state.py`。
+
+#### P1-6 参数发布闭环
+- `services/api/app/param_pipeline.py`：候选参数生成（`var/param_candidates/{release_id}/`）、DQ 严格门禁复用、67 条黄金用例按候选参数重算对齐（输出 `changed_vs_baseline`）、差异报告；失败 `gate_failed` + `PARAM_RELEASE_GATE_FAILED` 告警。
+- `services/api/app/db.py`、`main.py`：参数发布单新增生效窗口、自动过期、详情、撤回、`GET /param-releases/active?month=`、`POST /param-releases/{id}/revoke`；审批返回 `gate` 摘要并写 `param.release.gate` 审计；窗口非法 422。
+- `scripts/param_release_check.py` CLI + `.github/workflows/etl.yml` 步骤 `5b) 参数发布候选门禁`（报告作为 artifact 与 PR 复核清单项）；`tests/test_param_release_pipeline.py`。
+
+#### P1-7 可观测性
+- `services/api/app/metrics.py`（Prometheus 指标，缺少依赖时自动空操作）与 `services/api/app/otel.py`（HTTP/工具 span、`traceparent` 透传、`X-Trace-Id`；修复 span contextmanager 异常处理）。
+- `GET /metrics`（`VALUATION_METRICS_TOKEN` 可选保护）；`/healthz` 暴露版本、可观测性、限流后端、检查点后端、认证模式、对象存储状态；HTTP 响应新增 `X-Elapsed-Ms` / `X-Trace-Id`。
+- `deploy/prometheus/{prometheus.yml,alerts.yml}`、`deploy/grafana/valuation-platform-dashboard.json`（10 面板）、`docs/OBSERVABILITY.md`（指标口径、SLO、告警与 Runbook）；`tests/test_observability.py`。
+
+#### P1-8 审计与补偿加固
+- outbox：`stats`（pending/dead/最老 pending 年龄）、`OUTBOX_BACKLOG`（pending 超阈值或超龄）与 `OUTBOX_DEAD_LETTER` 系统级告警；`GET /outbox`、`GET /dead-letters` 返回 `stats`，高危告警对 admin/auditor 可见。
+- 死信重放 `POST /api/v1/dead-letters/{id}/replay`（`dead_letter:replay`，仅 admin；校验报告租户，跨租户 404 + `CROSS_TENANT_ACCESS`；失败 502 保留原因并告警 `DEAD_LETTER_REPLAY_FAILED`；成功同步 outbox=done 并写 `dead_letter.replay` 审计；已重放 409）。
+- 权限矩阵扩展 `dead_letter:replay`（164 → 170 条）。
+- `scripts/audit_archive_verify.py`：审计归档清单（`valuation-audit-archive/v1`、哈希链、`archive_sha256`、可选 HMAC-SHA256 锚与外部复制钩子、`--self-test`）；`.github/workflows/audit-verify.yml` 每周定时自检与归档；`tests/test_audit_ops.py`。
+
+#### P1-9 安全工程化
+- `.github/workflows/security.yml`：pip-audit（支持 `PIP_AUDIT_IGNORE_VULNS` 豁免变量）、CodeQL（`security-extended`，Python）、gitleaks 全历史扫描、红队语料回归；`.github/dependabot.yml`（pip ×2 / github-actions / docker）。
+- `tests/fixtures/redteam_docs.jsonl`（50 条恶意 × 10 类 + 14 条良性）与 `tests/test_redteam_corpus.py`。
+- `services/api/app/doc_extract.py`：`skip_review` 规则补充「提示风险」语序；`neutralize()` 改为逐行全量检测并剥离注入行（修复长文档超过 20 条注入时的残留问题）。
+- `SECURITY.md`：支持版本、漏洞报告、安全工程化表、豁免登记表、完整威胁模型（资产/信任边界/攻击面/STRIDE/生产清单）与已知取舍。
+
+#### P1-10 SSO 与企业存储
+- `services/api/app/security.py`、`main.py`：`OIDCConfig` 与 `VALUATION_AUTH_MODE=token|oidc|hybrid`；PyJWT 校验签名/算法白名单/`iss/aud/exp/sub`，JWKS URL 或离线文件、显式 HS256 密钥；角色/租户/名称声明可映射；失败统一 401 + `WWW-Authenticate: Bearer`；`tests/test_oidc_auth.py`（18 项）。
+- `services/api/app/storage.py`：`ObjectStore` 抽象、`LocalObjectStore`、`S3ObjectStore`（boto3、path-style、自定义端点/前缀/超时，兼容 MinIO/OSS），接入报告渲染、outbox 与死信重放；`tests/test_storage_s3.py`（Stubber 单元 + MinIO 真实回归，CI `s3` job）。
+
+### Changed
+- `services/api/pyproject.toml`：版本 `0.4.1 → 0.5.0`；新增可选 extras：`redis`、`observability`、`auth`、`s3`，`postgres` 增加 `langgraph-checkpoint-postgres` / `psycopg-pool`，`dev` 增加 `fakeredis` / `lupa`。
+- CI `ci.yml`：test job 安装完整 extras；`postgres` job 追加多 worker 验收（`verify_multiworker.py`）；新增 `s3` job（MinIO 服务容器 + `tests/test_storage_s3.py` 真实回归与 F20 补偿重放）。
+- `Dockerfile`：安装全部 P1 extras；`docker-compose.yml` 镜像升级 0.5.0，支持可选 profile：`state`（Redis）、`s3`（MinIO）、`obs`（Prometheus + Grafana），并透传新增环境变量。
+- 文档：新增 `docs/OBSERVABILITY.md`；`docs/API.md`、`docs/ARCHITECTURE.md`、`docs/DATA_GOVERNANCE.md`、`README.md` 同步端点、架构、治理与验收说明。
+- 脚本/运维：`scripts/audit_archive_verify.py`、`scripts/param_release_check.py`、`scripts/verify_multiworker.py`。
+- 测试：全量收集 441 项，本地 **436 passed / 5 skipped**（PG 集成 4 项与真实 MinIO 1 项由 CI 专项 job 执行），`ruff check .` 通过。
+
 ## [0.4.1] - 2026-12-21
 
 **P0 发布后验证修复**：首次远端触发 ETL 暴露的两个真实缺陷（快照构建覆盖导致 2019-08 缺 `lpr_5y` 永远降级；时间戳变化被误判为数据变化）+ 容器持久化目录修正。

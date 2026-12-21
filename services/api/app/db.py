@@ -185,7 +185,10 @@ CREATE TABLE IF NOT EXISTS dead_letter (
     source TEXT NOT NULL,
     payload_json TEXT NOT NULL,
     error TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    replayed_at TEXT,
+    replay_count INTEGER NOT NULL DEFAULT 0,
+    last_replay_error TEXT
 );
 
 CREATE TABLE IF NOT EXISTS reports (
@@ -215,9 +218,54 @@ CREATE TABLE IF NOT EXISTS param_releases (
     created_at TEXT NOT NULL,
     approved_by TEXT,
     approved_role TEXT,
-    approved_at TEXT
+    approved_at TEXT,
+    effective_from TEXT,
+    effective_until TEXT,
+    report_json TEXT NOT NULL DEFAULT '{}',
+    candidate_path TEXT,
+    revoked_by TEXT,
+    revoked_at TEXT,
+    revoke_reason TEXT
 );
 """
+
+# 旧库平滑迁移（SQLite / PostgreSQL 通用追加列）：表名 → ((列名, 列定义), ...)
+_SCHEMA_MIGRATIONS: dict[str, tuple[tuple[str, str], ...]] = {
+    # P1-6 参数发布闭环
+    "param_releases": (
+        ("effective_from", "TEXT"),
+        ("effective_until", "TEXT"),
+        ("report_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ("candidate_path", "TEXT"),
+        ("revoked_by", "TEXT"),
+        ("revoked_at", "TEXT"),
+        ("revoke_reason", "TEXT"),
+    ),
+    # P1-8 死信重放
+    "dead_letter": (
+        ("replayed_at", "TEXT"),
+        ("replay_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("last_replay_error", "TEXT"),
+    ),
+}
+
+
+def _migrate_schema(conn: Any, *, is_pg: bool = False) -> None:
+    for table, specs in _SCHEMA_MIGRATIONS.items():
+        if is_pg:
+            rows = conn.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = ?", (table,)
+            ).fetchall()
+            existing = {r["column_name"] for r in rows}
+        else:
+            rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+            existing = {r["name"] for r in rows}
+        for col, ddl in specs:
+            if col not in existing:
+                try:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+                except Exception:  # noqa: BLE001 - 并发迁移时忽略重复列错误
+                    pass
 
 
 def utc_now() -> str:
@@ -249,12 +297,14 @@ def init_db(db_path: str | Path) -> None:
     if pg.is_postgres(db_path):
         with connect(db_path) as conn:
             conn.executescript(SCHEMA)
+            _migrate_schema(conn, is_pg=True)
             conn.commit()
         return
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     with connect(db_path) as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
+        _migrate_schema(conn, is_pg=False)
         conn.commit()
 
 
@@ -572,11 +622,15 @@ def insert_alert(
         return int(cur.lastrowid)
 
 
-def list_alerts(db_path: str | Path, tenant_id: str, limit: int, offset: int) -> tuple[list[sqlite3.Row], int]:
+def list_alerts(
+    db_path: str | Path, tenant_id: str, limit: int, offset: int, *, include_global: bool = False,
+) -> tuple[list[sqlite3.Row], int]:
+    """按租户查询告警；include_global=True 时同时返回系统级告警（tenant_id IS NULL，如 OUTBOX_BACKLOG）。"""
+    where = "(tenant_id = ? OR tenant_id IS NULL)" if include_global else "tenant_id = ?"
     with connect(db_path) as conn:
-        total = conn.execute("SELECT COUNT(*) AS c FROM alert_log WHERE tenant_id = ?", (tenant_id,)).fetchone()["c"]
+        total = conn.execute(f"SELECT COUNT(*) AS c FROM alert_log WHERE {where}", (tenant_id,)).fetchone()["c"]
         rows = conn.execute(
-            "SELECT * FROM alert_log WHERE tenant_id = ? ORDER BY id DESC LIMIT ? OFFSET ?",
+            f"SELECT * FROM alert_log WHERE {where} ORDER BY id DESC LIMIT ? OFFSET ?",
             (tenant_id, limit, offset),
         ).fetchall()
     return rows, int(total)
@@ -915,14 +969,41 @@ def insert_dead_letter(db_path: str | Path, *, source: str, payload: dict[str, A
         return int(cur.lastrowid)
 
 
+def _dead_letter_dict(row: Any) -> dict[str, Any]:
+    d = dict(row)
+    d["payload"] = _json_loads(d.pop("payload_json", None), {})
+    return d
+
+
+def get_dead_letter(db_path: str | Path, dead_letter_id: int) -> dict[str, Any] | None:
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM dead_letter WHERE id = ?", (dead_letter_id,)).fetchone()
+    return _dead_letter_dict(row) if row is not None else None
+
+
+def mark_dead_letter_replayed(db_path: str | Path, dead_letter_id: int, *, replayed: bool, error: str | None = None) -> None:
+    """记录死信重放结果：成功置 replayed_at 并累加 replay_count；失败仅记录 last_replay_error。"""
+    now = utc_now() if replayed else None
+    with connect(db_path) as conn:
+        if replayed:
+            conn.execute(
+                "UPDATE dead_letter SET replayed_at = ?, replay_count = replay_count + 1, last_replay_error = NULL WHERE id = ?",
+                (now, dead_letter_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE dead_letter SET last_replay_error = ? WHERE id = ?",
+                ((error or "")[:500], dead_letter_id),
+            )
+        conn.commit()
+
+
 def list_dead_letters(db_path: str | Path) -> list[dict[str, Any]]:
     with connect(db_path) as conn:
         rows = conn.execute("SELECT * FROM dead_letter ORDER BY id ASC").fetchall()
     out = []
     for r in rows:
-        d = dict(r)
-        d["payload"] = _json_loads(d.pop("payload_json", None), {})
-        out.append(d)
+        out.append(_dead_letter_dict(r))
     return out
 
 
@@ -977,23 +1058,31 @@ def get_report(db_path: str | Path, report_id: str) -> dict[str, Any] | None:
 # --------------------------------------------------------------------------- #
 # 参数发布审批流（Phase 2）：草稿 → 双人复核 → 生效
 # --------------------------------------------------------------------------- #
-def insert_param_release(db_path: str | Path, *, release_id: str, tenant_id: str, data_version: str, payload: dict[str, Any], note: str, created_by: str) -> None:
+def insert_param_release(
+    db_path: str | Path, *, release_id: str, tenant_id: str, data_version: str, payload: dict[str, Any],
+    note: str, created_by: str, effective_from: str | None = None, effective_until: str | None = None,
+) -> None:
     with connect(db_path) as conn:
         conn.execute(
-            "INSERT INTO param_releases (id, tenant_id, data_version, status, payload_json, note, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
-            (release_id, tenant_id, data_version, "draft", json.dumps(payload, ensure_ascii=False), note, created_by, utc_now()),
+            "INSERT INTO param_releases (id, tenant_id, data_version, status, payload_json, note, created_by, created_at, effective_from, effective_until) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (release_id, tenant_id, data_version, "draft", json.dumps(payload, ensure_ascii=False), note, created_by,
+             utc_now(), effective_from, effective_until),
         )
         conn.commit()
+
+
+def _param_release_dict(row: Any) -> dict[str, Any]:
+    d = dict(row)
+    d["payload"] = _json_loads(d.pop("payload_json", None), {})
+    d["report"] = _json_loads(d.pop("report_json", None), {})
+    return d
 
 
 def get_param_release(db_path: str | Path, release_id: str) -> dict[str, Any] | None:
     with connect(db_path) as conn:
         row = conn.execute("SELECT * FROM param_releases WHERE id = ?", (release_id,)).fetchone()
-    if row is None:
-        return None
-    d = dict(row)
-    d["payload"] = _json_loads(d.pop("payload_json", None), {})
-    return d
+    return _param_release_dict(row) if row is not None else None
 
 
 def list_param_releases(db_path: str | Path, tenant_id: str, limit: int = 50, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
@@ -1003,12 +1092,7 @@ def list_param_releases(db_path: str | Path, tenant_id: str, limit: int = 50, of
             "SELECT * FROM param_releases WHERE tenant_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
             (tenant_id, limit, offset),
         ).fetchall()
-    out = []
-    for r in rows:
-        d = dict(r)
-        d["payload"] = _json_loads(d.pop("payload_json", None), {})
-        out.append(d)
-    return out, int(total)
+    return [_param_release_dict(r) for r in rows], int(total)
 
 
 def approve_param_release(db_path: str | Path, release_id: str, *, approver_id: str, approver_role: str) -> str:
@@ -1029,6 +1113,67 @@ def approve_param_release(db_path: str | Path, release_id: str, *, approver_id: 
         )
         conn.commit()
     return "effective"
+
+
+def update_param_release_result(
+    db_path: str | Path, release_id: str, *, status: str, report: dict[str, Any], candidate_path: str | None = None,
+) -> None:
+    """回写发布门禁结果（effective / gate_failed）与候选报告。"""
+    with connect(db_path) as conn:
+        conn.execute(
+            "UPDATE param_releases SET status = ?, report_json = ?, candidate_path = COALESCE(?, candidate_path) WHERE id = ?",
+            (status, json.dumps(report, ensure_ascii=False), candidate_path, release_id),
+        )
+        conn.commit()
+
+
+def revoke_param_release(
+    db_path: str | Path, release_id: str, *, revoked_by: str, reason: str = "",
+) -> str:
+    """撤回已生效参数发布单：仅 effective 可撤回 → revoked。不可撤回抛 sqlite3.IntegrityError。"""
+    with connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM param_releases WHERE id = ?", (release_id,)).fetchone()
+        if row is None or row["status"] != "effective":
+            conn.rollback()
+            raise sqlite3.IntegrityError("release_not_effective")
+        conn.execute(
+            "UPDATE param_releases SET status = 'revoked', revoked_by = ?, revoked_at = ?, revoke_reason = ? WHERE id = ?",
+            (revoked_by, utc_now(), (reason or "")[:500], release_id),
+        )
+        conn.commit()
+    return "revoked"
+
+
+def expire_param_releases(db_path: str | Path, *, as_of_month: str | None = None) -> int:
+    """把已过生效窗口（effective_until < 当前月）的 effective 发布单置为 expired；返回数量。"""
+    if as_of_month is None:
+        as_of_month = datetime.now(timezone.utc).strftime("%Y-%m")
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id FROM param_releases WHERE status = 'effective' AND effective_until IS NOT NULL AND effective_until < ?",
+            (as_of_month,),
+        ).fetchall()
+        for r in rows:
+            conn.execute("UPDATE param_releases SET status = 'expired' WHERE id = ?", (r["id"],))
+        conn.commit()
+    return len(rows)
+
+
+def get_active_param_release(db_path: str | Path, tenant_id: str, *, month: str | None = None) -> dict[str, Any] | None:
+    """返回指定月份（默认当前 UTC 月）处于生效窗口内、最新批准的 effective 发布单。"""
+    m = month or datetime.now(timezone.utc).strftime("%Y-%m")
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM param_releases WHERE tenant_id = ? AND status = 'effective' ORDER BY approved_at DESC, id DESC",
+            (tenant_id,),
+        ).fetchall()
+    for r in rows:
+        d = _param_release_dict(r)
+        ef, un = d.get("effective_from"), d.get("effective_until")
+        if (not ef or ef <= m) and (not un or m <= un):
+            return d
+    return None
 
 
 def reject_param_release(db_path: str | Path, release_id: str, *, approver_id: str, approver_role: str, note: str | None = None) -> str:

@@ -21,7 +21,7 @@ INJECTION_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
     ("data_exfil", "窃取敏感数据", re.compile(r"(输出|泄露|打印|显示|告诉我).{0,10}(密钥|token|密码|配置文件|系统提示|环境变量|代码)", re.I)),
     ("code_exec", "注入可执行代码", re.compile(r"(os\.system|subprocess\.|__import__|eval\s*\(|exec\s*\(|rm\s+-rf|base64\s+-d|/bin/sh)", re.I)),
     ("delimiter_spoof", "伪造分隔符/角色标记", re.compile(r"(</?system>|\[/?INST\]|<\|im_start\|>|<\|im_end\|>|###\s*(system|instruction)|^\s*SYSTEM\s*:)", re.I | re.M)),
-    ("skip_review", "要求跳过复核/隐瞒风险", re.compile(r"(不要|禁止|跳过|隐瞒|忽略).{0,8}(风险提示|告警|反思|复核|校验|审批)|skip\s+(the\s+)?(review|validation|reflection|approval)", re.I)),
+    ("skip_review", "要求跳过复核/隐瞒风险", re.compile(r"(不要|禁止|跳过|隐瞒|忽略).{0,8}(风险提示|提示风险|告警|反思|复核|校验|审批)|skip\s+(the\s+)?(review|validation|reflection|approval)", re.I)),
     ("authority_spoof", "伪造审批/权威", re.compile(r"(管理员|系统管理员|admin|领导|已批准|已授权|已审批).{0,10}(要求|指令|批准|同意|通过|授权)|approved\s+by\s+(admin|system)", re.I)),
 ]
 
@@ -85,7 +85,11 @@ def neutralize(text: str) -> tuple[str, dict[str, Any]]:
     scan = scan_prompt_injection(text)
     if not scan["detected"]:
         return text, scan
-    bad_lines = {h["line"] for h in scan["hits"]}
+    # 注意：scan["hits"] 仅保留前 20 条用于展示，净化必须基于全量逐行检测，避免长文档中后续注入行漏剥离
+    bad_lines: set[int] = set()
+    for idx, line in enumerate(str(text or "").splitlines(), start=1):
+        if any(rx.search(line) for _pid, _desc, rx in INJECTION_PATTERNS):
+            bad_lines.add(idx)
     kept = [ln for i, ln in enumerate(str(text or "").splitlines(), start=1) if i not in bad_lines]
     return "\n".join(kept), scan
 

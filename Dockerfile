@@ -19,7 +19,7 @@ COPY packages/engine /app/packages/engine
 COPY services/api /app/services/api
 RUN pip install --no-cache-dir "fastapi>=0.110" "uvicorn[standard]>=0.29" "pydantic>=2.6" \
     && pip install --no-cache-dir -e /app/packages/engine \
-    && pip install --no-cache-dir -e /app/services/api
+    && pip install --no-cache-dir -e "/app/services/api[postgres,redis,observability,auth,s3]"
 
 # 参数层（引擎唯一消费的只读数据）
 COPY data/clean /app/data/clean

@@ -17,7 +17,7 @@
   步数受 `max_steps` 约束，LLM 无权直接产出数值——所有数值只能来自 `valuation_calc` 引擎；
 - **反思（critic）**：汇总工具失败码与 `reflect_check` 的 L1/L2 发现；High → 自动修复（回退到上游可重算步骤重跑）≤ 2 次 →
   仍 High 则 **阻断（status=blocked）**，不生成报告，写入 `reflection_log`；无 High 但 `requires_human` → `human_gate` 中断；
-- **检查点**：LangGraph `SqliteSaver`（同线程 interrupt 恢复）；**跨进程 SIGKILL 续跑**由本模块的 DB 重放实现：
+- **检查点（P1-5）**：默认 `SqliteSaver`；主库为 PostgreSQL 或 `VALUATION_CHECKPOINT_BACKEND=postgres` 时使用 `PostgresSaver`（多 worker 共享，`setup()` 自动建表）；**跨进程 SIGKILL 续跑**由本模块的 DB 重放实现：
   重启后从 `agent_run.plan_json` + `agent_step` 重建 state 并跳过已完成 seq，写工具用幂等键 `{run_id}:{tool}` 保证不重复写。
 """
 from __future__ import annotations
@@ -37,7 +37,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from valuation_engine import ENGINE_VERSION, ParamStore
 
-from . import alerts, config, db, faults, gateway, llm, plans, tools
+from . import alerts, config, db, faults, gateway, llm, metrics, otel, plans, tools
 from .gateway import Actor, ToolResult
 
 logger = logging.getLogger("valuation.orchestrator")
@@ -123,23 +123,32 @@ class AgentRuntime:
         clean_doc: dict[str, Any] | None = None,
         llm_client: Any = None,
         checkpoint_path: str | None = None,
+        checkpoint_backend: str | None = None,
+        checkpoint_dsn: str | None = None,
     ) -> None:
         self.db_path = str(db_path)
         self.params_store = params_store
         self.clean_doc = clean_doc
         self.llm_client = llm_client
         self.gateway = gateway.ToolGateway(self.db_path)
-        self._ckpt_path = checkpoint_path or _checkpoint_path(self.db_path)
-        Path(self._ckpt_path).parent.mkdir(parents=True, exist_ok=True)
-        self._ckpt_conn = sqlite3.connect(self._ckpt_path, check_same_thread=False)
-        self._ckpt_conn.execute("PRAGMA journal_mode=WAL")
-        self._saver = SqliteSaver(self._ckpt_conn)
+        self._ckpt_path: str | None = checkpoint_path or _checkpoint_path(self.db_path)
+        self._ckpt_conn: sqlite3.Connection | None = None
+        self._ckpt_pool: Any = None
+        self._saver, self.checkpointer_backend = _build_checkpointer(
+            db_path=self.db_path, checkpoint_path=self._ckpt_path,
+            checkpoint_backend=checkpoint_backend, checkpoint_dsn=checkpoint_dsn,
+        )
         self.graph = self._build_graph()
 
     # ------------------------------------------------------------------ #
     def close(self) -> None:
         try:
-            self._ckpt_conn.close()
+            conn = self._ckpt_conn or getattr(self._saver, "_valuation_conn", None)
+            if conn is not None:
+                conn.close()
+            pool = self._ckpt_pool or getattr(self._saver, "_valuation_pool", None)
+            if pool is not None:
+                pool.close()
         except Exception:  # pragma: no cover
             pass
 
@@ -201,6 +210,7 @@ class AgentRuntime:
         return plan
 
     def _emit_fallback_alert(self, state: AgentState, alert_type: str, detail: dict[str, Any]) -> None:
+        metrics.inc_llm_fallback(alert_type)
         try:
             alerts.emit_alert(
                 self.db_path, alert_type=alert_type, severity="medium", tenant_id=state.get("org_id") or "",
@@ -464,6 +474,7 @@ class AgentRuntime:
                     return upd
                 # 自动修复耗尽 → 阻断并转人工
                 for f in high:
+                    metrics.inc_reflection_block(f.get("layer") or "L1")
                     self._log_reflection(state["run_id"], round_no=round_no + 1, source=f.get("layer", "L1"),
                                          rule_id=f.get("rule_id"), severity="high", issue=f.get("issue", ""),
                                          evidence=f.get("evidence"), action=f.get("action") or "block", resolved=False)
@@ -587,6 +598,10 @@ class AgentRuntime:
         extraction: dict[str, Any] | None = None,
         doc_text: str | None = None,
     ) -> dict[str, Any]:
+        otel.add_span_attributes({
+            "valuation.run_id": run_id, "valuation.agent.intent": "cost_approach_valuation",
+            "valuation.tenant_id": org_id,
+        })
         db.insert_agent_run(
             self.db_path, run_id=run_id, org_id=org_id, user_id=user_id, user_role=user_role,
             intent="cost_approach_valuation", status="running", input_data=input_data,
@@ -704,18 +719,32 @@ class AgentRuntime:
             }
             db.update_agent_run(self.db_path, run_id, phase_ms_json=pm)
             db.finish_agent_run(self.db_path, run_id, status="blocked", result=result, error=err)
+            self._observe_agent_metrics(run_id)
         elif status == "rejected":
             db.update_agent_run(self.db_path, run_id, phase_ms_json=pm)
             db.finish_agent_run(self.db_path, run_id, status="rejected",
                                 result={"run_id": run_id, "status": "rejected", "human_decision": out.get("human_decision")})
+            self._observe_agent_metrics(run_id)
         elif status == "succeeded":
             final = dict(out.get("final") or {})
             final["phase_ms"] = pm
             db.update_agent_run(self.db_path, run_id, phase_ms_json=pm)
             db.finish_agent_run(self.db_path, run_id, status="succeeded", result=final)
+            self._observe_agent_metrics(run_id)
         else:  # pragma: no cover - 理论上不会到这里
             db.finish_agent_run(self.db_path, run_id, status="failed", error={"code": "E5000", "message": "运行意外结束"})
+            self._observe_agent_metrics(run_id)
         return self.view(run_id)
+
+    def _observe_agent_metrics(self, run_id: str) -> None:
+        """P1-7：终态时记录 Agent 运行次数、端到端耗时与各阶段耗时（失败不影响主流程）。"""
+        try:
+            row = db.get_agent_run(self.db_path, run_id) or {}
+            status = str(row.get("status") or "unknown")
+            latency_ms = float(row.get("latency_ms") or 0.0)
+            metrics.observe_agent(status, max(0.0, latency_ms / 1000.0), row.get("phase_ms") or {})
+        except Exception:  # pragma: no cover
+            logger.exception("agent metrics observe failed")
 
     # ================================================================== #
     def view(self, run_id: str) -> dict[str, Any]:
@@ -748,6 +777,54 @@ def _eval_ge_second_review(eval_value: Any) -> bool:
         return eval_value is not None and Decimal(str(eval_value)) >= Decimal(SECOND_REVIEW_THRESHOLD_WAN)
     except Exception:  # noqa: BLE001
         return False
+
+
+def _build_checkpointer(
+    *, db_path: str, checkpoint_path: str | None = None,
+    checkpoint_backend: str | None = None, checkpoint_dsn: str | None = None,
+) -> tuple[Any, str]:
+    """构建 LangGraph 检查点存储（P1-5）：PostgreSQL 共享存储（多 worker）或 SQLite 单机。
+
+    选择规则：
+    - `VALUATION_CHECKPOINT_BACKEND` 显式指定 `postgres` / `sqlite`（参数 `checkpoint_backend` 优先）；
+    - 未指定：主库为 `postgresql://` 时默认 `postgres`（DSN 复用主库，可用 `VALUATION_CHECKPOINT_DSN` 覆盖），否则 `sqlite`；
+    - 显式 postgres 初始化失败 → 抛错（生产配置错误 fail-fast）；自动推断 postgres 失败 → 告警并降级 SQLite 文件。
+    """
+    explicit_backend = (checkpoint_backend or os.environ.get("VALUATION_CHECKPOINT_BACKEND", "")).strip().lower()
+    explicit = bool(explicit_backend)
+    backend = explicit_backend or ("postgres" if str(db_path).startswith(("postgresql://", "postgres://", "postgresql+psycopg://")) else "sqlite")
+    dsn = (checkpoint_dsn or os.environ.get("VALUATION_CHECKPOINT_DSN", "")).strip() or str(db_path or "")
+    if backend == "postgres":
+        if not dsn.startswith(("postgresql://", "postgres://", "postgresql+psycopg://")):
+            raise RunStateError("E5000", f"PostgreSQL checkpointer 需要 postgresql:// DSN，实际为 {dsn!r}")
+        dsn = dsn.replace("postgresql+psycopg://", "postgresql://", 1)
+        try:
+            from langgraph.checkpoint.postgres import PostgresSaver  # type: ignore
+            from psycopg_pool import ConnectionPool  # type: ignore
+
+            pool_size = int(os.environ.get("VALUATION_CHECKPOINT_POOL_SIZE", "5") or "5")
+            pool = ConnectionPool(
+                dsn, min_size=1, max_size=max(1, pool_size),
+                kwargs={"autocommit": True, "prepare_threshold": 0}, open=True,
+            )
+            saver = PostgresSaver(pool)
+            saver.setup()
+            saver._valuation_pool = pool  # type: ignore[attr-defined]
+            return saver, "postgres"
+        except Exception as exc:  # noqa: BLE001
+            if explicit:
+                raise RuntimeError(f"PostgreSQL checkpointer 初始化失败：{type(exc).__name__}: {exc}") from exc
+            logger.warning("CHECKPOINTER_DEGRADED backend=postgres err=%s action=fallback_sqlite", type(exc).__name__)
+            backend = "sqlite"
+    # SQLite（单机/开发；文件放在 checkpoint_path 或 db_path.ckpt.sqlite）
+    path = checkpoint_path or str(config.REPO_ROOT / "var" / "agent_checkpoints.sqlite")
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, check_same_thread=False)
+    conn.execute("PRAGMA journal_mode=WAL")
+    # 把连接挂到返回的 saver 上便于 close 时释放
+    saver = SqliteSaver(conn)
+    saver._valuation_conn = conn  # type: ignore[attr-defined]
+    return saver, "sqlite"
 
 
 def _checkpoint_path(db_path: str) -> str:

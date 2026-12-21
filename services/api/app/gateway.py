@@ -15,9 +15,7 @@ Agent 权限 ⊆ 用户权限（网关只认 actor.role，不认 Plan 里写的�
 from __future__ import annotations
 
 import logging
-import threading
 import time
-from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass, field
@@ -25,7 +23,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from . import alerts, config, db, faults, policy, tools
+from . import alerts, config, db, faults, metrics, otel, policy, tools
+from .limiter import SlidingWindowLimiter, build_limiter
 
 logger = logging.getLogger("valuation.gateway")
 
@@ -91,34 +90,12 @@ def _redact(obj: Any, *, _key: str = "", _depth: int = 0) -> Any:
     return str(obj)
 
 
-class SlidingWindowLimiter:
-    """进程内滑动窗口限流器（租户×用户×工具 维度）。"""
-
-    def __init__(self) -> None:
-        self._hits: dict[str, deque[float]] = defaultdict(deque)
-        self._lock = threading.Lock()
-
-    def allow(self, key: str, limit: int, window_s: float) -> tuple[bool, float]:
-        now = time.monotonic()
-        with self._lock:
-            dq = self._hits[key]
-            while dq and now - dq[0] > window_s:
-                dq.popleft()
-            if len(dq) >= limit:
-                return False, max(0.0, window_s - (now - dq[0]))
-            dq.append(now)
-            return True, 0.0
-
-    def reset(self) -> None:
-        with self._lock:
-            self._hits.clear()
-
-
 class ToolGateway:
     def __init__(self, db_path: str, registry: dict[str, tools.ToolSpec] | None = None) -> None:
         self.db_path = db_path
         self.registry = registry or tools.REGISTRY
-        self.limiter = SlidingWindowLimiter()
+        self.limiter = build_limiter()
+        self.limiter_backend = getattr(self.limiter, "backend", "memory")
 
     # ------------------------------------------------------------------ #
     def _record(
@@ -155,6 +132,7 @@ class ToolGateway:
             )
         except Exception:  # pragma: no cover
             logger.exception("denied audit write failed")
+        metrics.inc_authz_denied(f"tool.{tool_name}")
         try:
             alerts.emit_alert(
                 self.db_path, alert_type="AUTHZ_DENIED", severity="medium", tenant_id=actor.tenant_id,
@@ -180,8 +158,15 @@ class ToolGateway:
         raw_args = args or {}
         args_hash = tools.canonical_hash(raw_args)
         args_safe = _redact(raw_args)
+        span_cm = otel.span(f"tool.{tool_name}", attributes={
+            "valuation.tool": tool_name, "valuation.run_id": actor.run_id,
+            "valuation.tenant_id": actor.tenant_id, "valuation.role": actor.role,
+        })
+        span_handle = span_cm.__enter__()
+        span_closed = False
 
         def finish(res: ToolResult, *, record: bool = True) -> ToolResult:
+            nonlocal span_closed
             res.latency_ms = round((time.perf_counter() - started) * 1000, 3)
             if record:
                 self._record(
@@ -189,6 +174,16 @@ class ToolGateway:
                     decision=res.policy_decision, status=res.status, error_code=res.error_code,
                     latency_ms=res.latency_ms,
                 )
+            metrics.observe_tool(tool_name, res.status, res.error_code, res.latency_ms)
+            span_handle.set_attribute("valuation.status", res.status)
+            if res.error_code:
+                span_handle.set_status_error(res.error_code)
+            if not span_closed:
+                span_closed = True
+                try:
+                    span_cm.__exit__(None, None, None)
+                except Exception:  # pragma: no cover
+                    pass
             return res
 
         # ---- 工具存在性 ----

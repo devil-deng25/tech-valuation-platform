@@ -80,3 +80,33 @@ make perf        # 4) AC-05 性能回归（可选，CI 也会跑）
 | PostgreSQL 存储 | `services/api/app/pg.py` + `db.connect()` 自动路由 + `VALUATION_DB_URL` | `postgresql://...` 时主库走 PG（psycopg 3），SQLite 仍为默认可零依赖运行；DDL/占位符/`INSERT OR IGNORE`/`lastrowid`/`BEGIN IMMEDIATE` 自动翻译；异常统一映射到 `sqlite3.OperationalError / IntegrityError` |
 | 提示注入防护 | `services/api/app/doc_extract.py` + `RF-L1-009-INJECTION` + `tests/test_prompt_injection.py` | 10 类注入话术检测 → 命中行剥离（neutralize），文档始终按不可信数据解析；命中即反思 High / escalate_human → 阻断，不产出评估与报告 |
 | 数据契约 | `data/clean/dq_issues.json` + `dq_waivers.json` + CI 数据门禁 | DQ 结果随数据落盘；CI 比较 golden / clean 的 `data_version` 防止漂移 |
+
+---
+
+## 参数发布门禁闭环（P1-6，v0.5.0）
+
+1. **创建**：`POST /api/v1/param-releases`（`param:publish`，仅 admin）提交参数覆盖与生效窗口（`effective_from` / `effective_until`，非法窗口 422）；创建人不可自批。
+2. **双人复核**：两位不同 `param:approve` 主体批准到达生效点；审批在锁内完成状态迁移。
+3. **候选生成与门禁**（`app/param_pipeline.py::run_release_pipeline`）：
+   - 以发布单参数生成候选 `params_candidate.json` 与 `params_candidate.json`，写入 `var/param_candidates/{release_id}/params_candidate.json`；
+   - 复用 `scripts/run_dq_pipeline.py` 跑 DQ 严格门禁；
+   - 按候选参数重算 67 条黄金用例并输出 `changed_vs_baseline`；
+   - 写 `release_report.json`；任一失败 → 发布单 `gate_failed` + 告警 `PARAM_RELEASE_GATE_FAILED` + 审计 `param.release.gate`。
+4. **生效与生命周期**：通过后为 `effective`，`GET /api/v1/param-releases/active?month=YYYY-MM` 查询生效发布；过期自动失效；`POST /api/v1/param-releases/{id}/revoke` 可撤回生效中的发布单并留审计。
+5. **ETL 联动**：`.github/workflows/etl.yml` 步骤 `5b) 参数发布候选门禁` 调用 `scripts/param_release_check.py` 生成门禁报告 `var/etl_param_release_report.json` 并作为 artifact 留档，PR 复核清单要求核对门禁结果。
+
+```bash
+# 离线生成候选参数并跑门禁
+python scripts/param_release_check.py --data-version params-2026.07.2 --release-id etl-local --out var/etl_param_release_report.json
+```
+
+## 审计归档与外部锚定（P1-8，v0.5.0）
+
+- 审计日志为哈希链（`prev_hash → entry_hash`），单点篡改可由 `db.verify_audit_chain()` 检出。
+- 归档脚本 `scripts/audit_archive_verify.py` 输出 `valuation-audit-archive/v1` 清单（链状态、头哈希、条目链接）并计算 `archive_sha256`；配置 `VALUATION_AUDIT_ANCHOR_HMAC_KEY` 时增加 HMAC-SHA256 锚；配置 `VALUATION_AUDIT_ARCHIVE_COPY_CMD`（命令接收清单绝对路径作为末尾参数）时执行外部复制。
+- `.github/workflows/audit-verify.yml` 每周一 03:00 UTC 定时运行：先跑 `tests/test_audit_ops.py` 与 `--self-test`，再在配置了 `VALUATION_AUDIT_DB_URL` secret 时归档校验并上传 artifact 保留 365 天；未配置时仅跑自检并给出 notice。
+- 注意：哈希链不等同于存证，强合规场景需将归档清单写入 WORM（S3 Object Lock）或可信时间戳服务。
+
+```bash
+python scripts/audit_archive_verify.py --db var/valuation.db --archive-dir var/audit_archive --require-nonempty --external-copy
+```

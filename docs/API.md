@@ -8,19 +8,26 @@ Base URL：`http://127.0.0.1:8000`（本地）  ·  交互文档：`/docs`（Swa
 # 本地（dev，使用内置演示 Token）
 PYTHONPATH=services/api .venv/bin/python -m uvicorn app.main:app --port 8000
 
-# 生产（prod，必须注入 Token，否则启动失败）
+# 生产（prod，必须注入 Token，否则启动失败；多 worker 建议外置状态见 7.4）
 VALUATION_ENV=prod \
 VALUATION_TOKENS='{"s3cr3t-admin":{"user_id":"u-admin","tenant_id":"t-acme","role":"admin"}}' \
-PYTHONPATH=services/api .venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+VALUATION_REDIS_URL=redis://127.0.0.1:6379/0 \
+VALUATION_CHECKPOINT_BACKEND=postgres \
+VALUATION_CHECKPOINT_DSN=postgresql://user:pass@127.0.0.1:5432/valuation \
+PYTHONPATH=services/api .venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
 ```
+
+> 可选依赖按需安装：`pip install -e "services/api[postgres,redis,observability,auth,s3]"`。完整 extras 见 `services/api/pyproject.toml`。
 
 ## 2. 认证
 
-所有请求除 `/healthz` 外均需：
+所有请求除 `/healthz`、`/metrics`（未配置 Token 时）外均需：
 
 ```
 Authorization: Bearer <token>
 ```
+
+认证模式由 `VALUATION_AUTH_MODE` 控制（P1-10）：`token`（默认，静态表）/ `oidc`（OIDC JWT：`VALUATION_OIDC_ISSUER`、`VALUATION_OIDC_AUDIENCE`、`VALUATION_OIDC_JWKS_URL` 或 `VALUATION_OIDC_JWKS_FILE`，可用 `VALUATION_OIDC_ALGORITHMS` 白名单，默认 `RS256`，禁用 `none`；校验 `iss/aud/exp/sub`，`role`/`tenant_id` 声明可经 `VALUATION_OIDC_ROLE_CLAIM`、`VALUATION_OIDC_TENANT_CLAIM` 映射）/ `hybrid`（先静态 Token 再 OIDC）。`prod` 下 `token`/`hybrid` 仍必须注入 `VALUATION_TOKENS`；纯 `oidc` 无需静态 Token。失败统一 `401` + `WWW-Authenticate: Bearer`。
 
 | 演示 Token（仅 dev/staging） | 角色 | 租户 |
 |---|---|---|
@@ -86,7 +93,8 @@ curl -s http://127.0.0.1:8000/api/v1/evaluations/calc \
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| GET | `/healthz` | 免认证 | 健康检查（含 engine/data 版本） |
+| GET | `/healthz` | 免认证 | 健康检查（含 `version`、engine/data 版本、`observability`、`limiter_backend`、`checkpointer_backend`、`auth_mode`、`object_store`） |
+| GET | `/metrics` | 可匿名（内网）；设置 `VALUATION_METRICS_TOKEN` 后需 `Authorization: Bearer <token>` 或 `X-Metrics-Token` | Prometheus 指标（Prometheus text 格式） |
 | GET | `/api/v1/meta` | 任意认证 | 版本、质量状态、参数覆盖、当前角色权限 |
 | GET | `/api/v1/params/{dataset}?month=YYYY-MM` | `param:query` | `price_index` / `lpr_5y` / `nuclear` 精确查询 |
 | POST | `/api/v1/evaluations/calc` | `calc:run` | 纯计算，不落评估记录 |
@@ -96,7 +104,7 @@ curl -s http://127.0.0.1:8000/api/v1/evaluations/calc \
 | POST | `/api/v1/evaluations/{id}/confirm` | `eval:review` | `draft → confirmed`（重复确认 409） |
 | GET | `/api/v1/audit-logs` | `audit:read` | 审计日志 + 哈希链校验 |
 | GET | `/api/v1/dq/issues` | `dq:read` | 数据质量问题（可按 severity 过滤） |
-| GET | `/api/v1/alerts` | `alert:read` | 安全告警（越权、跨租户等） |
+| GET | `/api/v1/alerts` | `alert:read` | 安全告警；admin/auditor 额外可见系统级告警（`tenant_id=NULL`，如 `OUTBOX_BACKLOG` / `OUTBOX_DEAD_LETTER`） |
 | POST | `/api/v1/agent/runs` | `agent:run`（analyst / reviewer / admin） | 提交 Agent 全流程（校验 → 规划 → 工具调用 → 反思 → 评估 → 报告）；可带 `doc_text` 走文档抽取；阻断时 `status=blocked` 且无 `report_id` |
 | GET | `/api/v1/agent/runs` | `agent:read:own` / `agent:read:tenant` | 当前租户的 Agent 运行列表（analyst 仅自己） |
 | GET | `/api/v1/agent/runs/{run_id}` | `agent:read:own` / `agent:read:tenant` | 运行详情：`summary` + `detail.{steps, reflections, plan_snapshots, report}`；跨租户 404 |
@@ -105,10 +113,14 @@ curl -s http://127.0.0.1:8000/api/v1/evaluations/calc \
 | GET | `/api/v1/tool-calls` | `tool_call:read` | 工具调用审计流水（actor / tool / args 摘要 / outcome / 耗时）；analyst 403 |
 | POST | `/api/v1/param-releases` | `param:publish` | 创建参数发布单（`draft`）；写审计 `param.release.create` |
 | GET | `/api/v1/param-releases` | `param:query` | 发布单列表 |
-| POST | `/api/v1/param-releases/{id}/approve` | `param:approve` | 批准发布单；**创建人不可自批（409 `SELF_APPROVAL_FORBIDDEN` + 审计 denied + 告警）**；达到双人复核后 `effective`；终态 409 |
+| GET | `/api/v1/param-releases/active?month=YYYY-MM` | `param:query` | 查询指定月份生效中的参数发布（`effective_from <= month <= effective_until`，忽略已撤回/过期的生效单） |
+| GET | `/api/v1/param-releases/{id}` | `param:query` | 发布单详情（含候选报告摘要 `report_json` 与候选路径） |
+| POST | `/api/v1/param-releases/{id}/approve` | `param:approve` | 批准发布单；**创建人不可自批（409 `SELF_APPROVAL_FORBIDDEN` + 审计 denied + 告警）**；达到双人复核后执行 **参数发布门禁**（DQ 严格门禁 + 67 条黄金用例按候选参数重算对齐 + 差异报告，失败 `gate_failed` 并告警 `PARAM_RELEASE_GATE_FAILED`），门禁通过方为 `effective`；生效窗口 `effective_from/effective_until` 非法 422；返回含 `gate` 摘要；终态 409 |
 | POST | `/api/v1/param-releases/{id}/reject` | `param:approve` | 驳回发布单（终态，不可再批准） |
-| GET | `/api/v1/outbox` | `audit:read`（可选 `?status=pending|done|dead`） | 事务外补偿队列（如报告对象存储上传失败重试） |
-| GET | `/api/v1/dead-letters` | `audit:read` | 超过最大重试次数（默认 3）的补偿任务死信列表 |
+| POST | `/api/v1/param-releases/{id}/revoke` | `param:approve` | 撤回生效中的发布单（写审计，仅 `effective` 可撤回） |
+| GET | `/api/v1/outbox` | `audit:read`（可选 `?status=pending|done|dead`） | 事务外补偿队列 + `stats`（pending/dead/oldest_pending_age_s 等） |
+| GET | `/api/v1/dead-letters` | `audit:read` | 超过最大重试次数（默认 3）的补偿任务死信列表（含 `payload` 与重放状态）+ `stats` |
+| POST | `/api/v1/dead-letters/{dead_letter_id}/replay` | `dead_letter:replay`（仅 admin） | 重放 `outbox:report_upload` 死信（校验报告租户，跨租户 404 + `CROSS_TENANT_ACCESS` 告警；不支持来源/已重放 409；失败 502 保留死信并告警 `DEAD_LETTER_REPLAY_FAILED`；成功写 `dead_letter.replay` 审计） |
 | GET | `/` | 免认证 | 302 → `/ui/`（轻量前端，静态资源由 FastAPI 托管） |
 
 ## 5. 错误码与状态映射
@@ -156,7 +168,7 @@ VALUATION_FAULTS="db_locked::1;calc_slow_ms:800:1" VALUATION_CALC_BUDGET_MS=300 
 - `VALUATION_ENV=prod` 下设置 `VALUATION_FAULTS` → 进程拒绝启动；
 - 启用时 `/healthz` 会多返回一个 `faults` 字段便于确认注入状态（非生产且启用时才出现）。
 
-## 7. 权限矩阵（164 条矩阵规则，默认拒绝）
+## 7. 权限矩阵（170 条矩阵规则，默认拒绝）
 
 | 权限 | analyst | reviewer | admin | viewer |
 |---|:--:|:--:|:--:|:--:|
@@ -176,6 +188,7 @@ VALUATION_FAULTS="db_locked::1;calc_slow_ms:800:1" VALUATION_CALC_BUDGET_MS=300 
 | `tool:*`（网关鉴权，逐工具声明） | 见 `policy.TOOL_PERMISSIONS` | ✅ 只读工具 | ✅ 全部 | ❌ |
 
 状态维度补充规则：`eval:review` 对 `confirmed` 状态显式 `deny`（reviewer / admin 各 1 条），防止重复确认。
+P1-8 新增权限 `dead_letter:replay`（资源 `dead_letter`，仅 admin allow），矩阵从 164 条扩展到 170 条；`auditor` 可读审计/告警/工具调用但不含重放。
 
 ## 7.1 Agent 编排接口
 
@@ -217,10 +230,29 @@ curl -s -X POST localhost:8000/api/v1/agent/runs/$RUN_ID/resume -H 'Authorizatio
 - 适配层 `services/api/app/pg.py` 负责：`?` → `%s`、`AUTOINCREMENT` → `BIGSERIAL`、`INSERT OR IGNORE` → `ON CONFLICT DO NOTHING`、INSERT 自动 `RETURNING id`、`BEGIN IMMEDIATE` → `BEGIN`、异常映射到 `sqlite3.OperationalError / IntegrityError`；业务层与 SQLite 完全一致。
 - 集成验证：`VALUATION_TEST_PG_DSN=postgresql:///valuation_test pytest services/api/tests/test_pg_adapter.py`（CI `postgres` job 使用 PG 16 service）。
 
-## 8. 健康检查与探针
+
+
+## 7.4 可观测性与多 worker（P1-5 / P1-7）
+
+- **HTTP 响应头**：所有响应带 `X-Request-Id`、`X-Elapsed-Ms`；启用 OTel 且请求带 `traceparent`（或服务端生成 trace）时带 `X-Trace-Id`（32 位 trace-id）。
+- **指标**：`GET /metrics` 输出 `valuation_http_*`、`valuation_agent_*`、`valuation_tool_calls_total`、`valuation_reflection_blocks_total`、`valuation_llm_fallbacks_total`、`valuation_authz_denied_total`、`valuation_rate_limit_degraded_total`、`valuation_outbox_pending`、`valuation_audit_chain_valid` 等；路由标签使用路由模板防高基数，`/metrics` 自身不计入。设置 `VALUATION_METRICS_TOKEN` 后抓取需要 Bearer 或 `X-Metrics-Token`。
+- **OTel**：`VALUATION_OTEL_ENABLED=1` 启用；`VALUATION_OTEL_EXPORTER_OTLP_ENDPOINT`、`VALUATION_OTEL_SAMPLE_RATIO`、`VALUATION_OTEL_SERVICE_NAME` 可配。
+- **多 worker 状态外置**：`VALUATION_REDIS_URL` 启用 Redis 滑动窗口限流（Lua ZSET，不可用时降级内存并计数 `valuation_rate_limit_degraded_total`）；`VALUATION_CHECKPOINT_BACKEND=postgres` + `VALUATION_CHECKPOINT_DSN` 使用 `PostgresSaver` 跨 worker 持久化 LangGraph 检查点（显式 PG 失败 fail-fast；自动推断失败降级 SQLite）。验收：`VALUATION_TEST_PG_DSN=postgresql:///valuation_test python scripts/verify_multiworker.py`。
+- 告警阈值：`VALUATION_OUTBOX_BACKLOG_THRESHOLD`（默认 5）、`VALUATION_OUTBOX_MAX_AGE_S`（默认 3600）；`VALUATION_AUDIT_ANCHOR_HMAC_KEY`、`VALUATION_AUDIT_ARCHIVE_COPY_CMD` 用于审计归档锚定。
+- 部署与 Runbook 见 [OBSERVABILITY.md](OBSERVABILITY.md)、[SECURITY.md](../SECURITY.md)。
+
+## 7.5 对象存储与企业存储（P1-10）
+
+- 默认 `VALUATION_OBJECT_STORE=local`（`VALUATION_OBJECT_STORE_DIR/reports/{id}.html` + `.sha256`）。
+- `VALUATION_OBJECT_STORE=s3` 切换 S3 兼容适配器（`VALUATION_S3_BUCKET`、`VALUATION_S3_ENDPOINT_URL`、`VALUATION_S3_ACCESS_KEY_ID`、`VALUATION_S3_SECRET_ACCESS_KEY`、`VALUATION_S3_REGION` 默认 `us-east-1`、`VALUATION_S3_PREFIX` 默认 `reports/`、`VALUATION_S3_PATH_STYLE` 默认 `true`、`VALUATION_S3_TIMEOUT_S` 默认 5；依赖 `services/api[s3]`）。写失败仍走 outbox → 死信 → admin 重放；下载端点对已有记录在 `content` 为空时回退读取对象存储。
+- 参数发布候选/报告写入 `var/param_candidates/{release_id}/`；审计归档脚本 `scripts/audit_archive_verify.py` 用法见 `docs/DATA_GOVERNANCE.md`。
+
+## 7.6 健康检查与探针
 
 ```bash
 curl -s http://127.0.0.1:8000/healthz
-# {"status":"ok","service":"valuation-api","engine_version":"cost-2026.1","data_version":"params-2026.07.2"}
+# {"status":"ok","service":"valuation-api","version":"0.5.0","engine_version":"cost-2026.1","data_version":"params-2026.07.2",
+#  "observability":{"otel_enabled":false,"prometheus":true,"metrics_path":"/metrics"},
+#  "limiter_backend":"memory","checkpointer_backend":"sqlite","auth_mode":"token","object_store":{"backend":"local",...}}
 # 质量状态请查 GET /api/v1/meta（免登录不可见）
 ```

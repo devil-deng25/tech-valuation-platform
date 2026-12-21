@@ -1,0 +1,189 @@
+# Prometheus 告警规则（P1-7）：评估平台 SLO 与安全/补偿告警
+# 使用方式：promtool check rules deploy/prometheus/alerts.yml
+# 挂载到 Prometheus rule_files，并配置 alertmanager 路由（critical → 值班电话/飞书，warning → 工单）
+groups:
+  - name: valuation-platform-slo
+    interval: 30s
+    rules:
+      # ---------------------------------------------------------------- #
+      # 可用性与延迟 SLO
+      # ---------------------------------------------------------------- #
+      - alert: ValuationServiceDown
+        expr: up{job="valuation-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: valuation-api
+          slo: availability
+        annotations:
+          summary: "评估平台 API 实例不可达（{{ $labels.instance }}）"
+          description: "Prometheus 连续 1 分钟抓取不到 /metrics，检查进程/容器与反向代理。"
+          runbook: "docs/OBSERVABILITY.md#runbook-服务不可达"
+
+      - alert: ValuationHttpP95High
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, path) (rate(valuation_http_request_duration_seconds_bucket{job="valuation-api"}[5m]))
+          ) > 0.3
+        for: 5m
+        labels:
+          severity: warning
+          service: valuation-api
+          slo: latency
+        annotations:
+          summary: "HTTP 接口 P95 超过 300ms：{{ $labels.path }} = {{ $value | humanizeDuration }}"
+          description: "对应 AC-02 验收指标「单次计算 P95 < 300ms」。先看路径维度（/api/v1/evaluations/calc）与工具耗时面板定位。"
+          runbook: "docs/OBSERVABILITY.md#runbook-http-p95-升高"
+
+      - alert: ValuationHttp5xxRateHigh
+        expr: |
+          (
+            sum(rate(valuation_http_requests_total{job="valuation-api",status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(valuation_http_requests_total{job="valuation-api"}[5m])), 1e-9)
+          ) > 0.01
+        for: 5m
+        labels:
+          severity: critical
+          service: valuation-api
+          slo: error_budget
+        annotations:
+          summary: "HTTP 5xx 比例超过 1%：{{ $value | humanizePercentage }}"
+          description: "检查 valuation_http_requests_total 的 path/status 标签与错误日志（error.code）。"
+          runbook: "docs/OBSERVABILITY.md#runbook-5xx-比例升高"
+
+      - alert: ValuationAgentP95High
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(valuation_agent_run_duration_seconds_bucket{job="valuation-api"}[10m]))
+          ) > 60
+        for: 10m
+        labels:
+          severity: warning
+          service: valuation-api
+          slo: latency
+        annotations:
+          summary: "Agent 端到端 P95 超过 60s：{{ $value | humanizeDuration }}"
+          description: "对应验收指标「端到端 < 60s」。查看 valuation_agent_phase_duration_seconds 定位 planner/executor/tools/critic/report 阶段。"
+          runbook: "docs/OBSERVABILITY.md#runbook-agent-p95-升高"
+
+      # ---------------------------------------------------------------- #
+      # Agent 质量与降级信号
+      # ---------------------------------------------------------------- #
+      - alert: ValuationToolErrorRateHigh
+        expr: |
+          (
+            sum(rate(valuation_tool_calls_total{job="valuation-api",status!="ok"}[5m]))
+            /
+            clamp_min(sum(rate(valuation_tool_calls_total{job="valuation-api"}[5m])), 1e-9)
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          service: valuation-api
+        annotations:
+          summary: "工具调用失败/拒绝比例超过 5%：{{ $value | humanizePercentage }}"
+          description: "按 tool / error_code 拆分（valuation_tool_calls_total），区分 E4103 越权、E2001 参数失败、超时与限流。"
+          runbook: "docs/OBSERVABILITY.md#runbook-工具错误率升高"
+
+      - alert: ValuationLLMFallbackRateHigh
+        expr: |
+          (
+            sum(rate(valuation_llm_fallbacks_total{job="valuation-api"}[15m]))
+            /
+            clamp_min(sum(rate(valuation_agent_runs_total{job="valuation-api"}[15m])), 1e-9)
+          ) > 0.3
+        for: 15m
+        labels:
+          severity: warning
+          service: valuation-api
+        annotations:
+          summary: "LLM 回退模板比例超过 30%：{{ $value | humanizePercentage }}"
+          description: "查看 valuation_llm_fallbacks_total{reason}（LLM_FALLBACK / PLAN_FALLBACK / circuit_open）与上游 LLM 可用性；模板回退本身保证结果确定性。"
+          runbook: "docs/OBSERVABILITY.md#runbook-llm-回退率升高"
+
+      - alert: ValuationReflectionBlockSpike
+        expr: increase(valuation_reflection_blocks_total{job="valuation-api"}[1h]) > 10
+        for: 10m
+        labels:
+          severity: warning
+          service: valuation-api
+        annotations:
+          summary: "1 小时内反思阻断次数异常升高：{{ $value }}"
+          description: "按 layer（L1/L2）查看 valuation_reflection_blocks_total；结合 reflection_log 排查批量异常输入或上游参数异常。"
+          runbook: "docs/OBSERVABILITY.md#runbook-反思阻断升高"
+
+      - alert: ValuationRateLimiterDegraded
+        expr: increase(valuation_rate_limit_degraded_total{job="valuation-api"}[10m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          service: valuation-api
+        annotations:
+          summary: "限流后端降级到内存：{{ $labels.reason }}（10m 内 {{ $value }} 次）"
+          description: "Redis 不可用时节流退化为单进程内存计数，多 worker 下各进程独立限流；检查 Redis 连通性与 VALUATION_REDIS_URL。"
+          runbook: "docs/OBSERVABILITY.md#runbook-限流降级"
+
+      # ---------------------------------------------------------------- #
+      # 安全与补偿
+      # ---------------------------------------------------------------- #
+      - alert: ValuationAuthzDeniedSpike
+        expr: increase(valuation_authz_denied_total{job="valuation-api"}[5m]) > 20
+        for: 5m
+        labels:
+          severity: high
+          service: valuation-api
+          security: "true"
+        annotations:
+          summary: "5 分钟内越权拒绝超过 20 次：{{ $value }}"
+          description: "按 action 标签定位被拒动作（valuation_authz_denied_total），核查 AUTHZ_DENIED 告警与审计日志中的 actor/tenant。"
+          runbook: "docs/OBSERVABILITY.md#runbook-越权拒绝激增"
+
+      - alert: ValuationOutboxBacklog
+        expr: valuation_outbox_pending{job="valuation-api"} > 5
+        for: 10m
+        labels:
+          severity: warning
+          service: valuation-api
+          slo: compensation
+        annotations:
+          summary: "outbox 待补偿任务积压：{{ $value }} 条（阈值 5）"
+          description: "对象存储不可用或持续失败；确认 storage 健康后用 GET /api/v1/outbox 与告警 OUTBOX_BACKLOG 定位，恢复后启动/定时任务会自动重放 pending。"
+          runbook: "docs/OBSERVABILITY.md#runbook-outbox-积压"
+
+      - alert: ValuationDeadLettersPresent
+        expr: increase(valuation_dead_letters{job="valuation-api"}[10m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+          service: valuation-api
+          slo: compensation
+        annotations:
+          summary: "出现新的死信记录（当前共 {{ $value }} 条新增）"
+          description: "恢复下游后由 admin 调用 POST /api/v1/dead-letters/{id}/replay 重放；重放成功会同步 outbox 为 done 并写审计 dead_letter.replay。"
+          runbook: "docs/OBSERVABILITY.md#runbook-死信重放"
+
+      - alert: ValuationAuditChainInvalid
+        expr: valuation_audit_chain_valid{job="valuation-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: valuation-api
+          security: "true"
+        annotations:
+          summary: "审计哈希链校验失败：存在被篡改或损坏的审计记录"
+          description: "立即运行 python scripts/audit_archive_verify.py --db <DSN> --require-nonempty 定位 broken_id；保护现场并按安全事件流程处置。"
+          runbook: "docs/OBSERVABILITY.md#runbook-审计链无效"
+
+      - alert: ValuationParamReleaseGateFailures
+        expr: increase(valuation_param_release_gate_total{job="valuation-api",result="fail"}[1h]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          service: valuation-api
+        annotations:
+          summary: "参数发布候选门禁失败 {{ $value }} 次（1h）"
+          description: "查看 PARAM_RELEASE_GATE_FAILED 告警与 var/param_candidates/<release_id>/release_report.json 的 DQ / golden 差异。"
+          runbook: "docs/OBSERVABILITY.md#runbook-参数发布门禁失败"

@@ -156,6 +156,8 @@ class ParamPublishParams(BaseModel):
     data_version: str = Field(min_length=1, max_length=64)
     note: str = Field(default="", max_length=500)
     payload: dict[str, Any] = Field(default_factory=dict)
+    effective_from: str | None = Field(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    effective_until: str | None = Field(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
 
 
 class DocExtractParams(BaseModel):
@@ -377,6 +379,7 @@ def handle_param_publish(ctx: ToolContext, params: ParamPublishParams) -> dict[s
     db.insert_param_release(
         ctx.db_path, release_id=release_id, tenant_id=ctx.tenant_id, data_version=params.data_version,
         payload=params.payload or {}, note=params.note, created_by=ctx.user_id,
+        effective_from=params.effective_from, effective_until=params.effective_until,
     )
     return {
         "release_id": release_id, "data_version": params.data_version, "status": "draft",

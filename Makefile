@@ -11,7 +11,7 @@ help:
 	@echo "make lint     ruff 静态检查"
 	@echo "make dq       DQ 严格门禁（存在未豁免 high 级问题时失败）"
 	@echo "make perf     AC-05 压测（默认 500 次 / 50 并发）"
-	@echo "make ac02     AC-02 故障演练（进程级 14 类 × 3 次，含 SIGKILL）"
+	@echo "make ac02     AC-02 故障演练（进程级 21 类 × 3 次，含 SIGKILL）"
 	@echo "make ac03     AC-03 反思演练（10 类 × 3 变体 + 63 组误报检查）"
 	@echo "make ac06     AC-06 端到端演练（真实浏览器 20 轮，纯表单 + 报告渲染）"
 	@echo "make check    lint + dq + test（CI 同款）"
@@ -21,8 +21,7 @@ help:
 setup:
 	python3 -m venv .venv
 	$(PIP) install -q --upgrade pip
-	$(PIP) install -q -e packages/engine -e services/api
-	$(PIP) install -q "pytest>=8" "httpx>=0.27" "ruff>=0.6"
+	$(PIP) install -q -e packages/engine -e "services/api[dev,postgres,redis,observability,auth,s3]"
 
 data:
 	$(PYTHON) scripts/refresh_lpr.py

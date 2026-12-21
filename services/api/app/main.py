@@ -12,8 +12,10 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import logging
+import os
 import sqlite3
 import time
 import uuid
@@ -21,9 +23,9 @@ from typing import Any, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from valuation_engine import (
     ENGINE_VERSION,
@@ -38,11 +40,12 @@ from valuation_engine import (
 from valuation_engine.months import normalize_month
 from valuation_engine.params import KNOWN_DATASETS
 
-from . import alerts, config, db, faults, orchestrator, reporting
+from . import alerts, config, db, faults, metrics, orchestrator, otel, param_pipeline, reporting, storage
 from . import llm as llm_mod
 from .errors import CalcTimeout, IdempotencyUnavailable, ServiceUnavailable
 from .security import (
     ROLE_PERMISSIONS,
+    OIDCConfig,
     Principal,
     get_principal,
     has_permission,
@@ -79,11 +82,24 @@ class ParamReleaseRequest(BaseModel):
     data_version: str = Field(min_length=1, max_length=64)
     note: str = Field(default="", max_length=500)
     payload: dict[str, Any] = Field(default_factory=dict)
+    effective_from: str | None = Field(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    effective_until: str | None = Field(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+
+    @model_validator(mode="after")
+    def _check_window(self):
+        if self.effective_from and self.effective_until and self.effective_until < self.effective_from:
+            raise ValueError("effective_until 不能早于 effective_from")
+        return self
 
 
 class ParamReleaseDecisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     note: str = Field(default="", max_length=500)
+
+
+class ParamReleaseRevokeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(default="", max_length=500)
 
 
 def _agent_summary(view: dict[str, Any]) -> dict[str, Any]:
@@ -179,10 +195,13 @@ def create_app(
     fault_spec: str | None = None,
     llm_client: Any = None,
     checkpoint_path: str | None = None,
+    checkpoint_backend: str | None = None,
+    checkpoint_dsn: str | None = None,
 ) -> FastAPI:
+    otel.setup()
     app = FastAPI(
         title="科技成果评估平台 API",
-        version="0.4.1",
+        version="0.5.0",
         description="成本法自动测算 · 确定性引擎 · 审计链 · 故障降级（AC-02）· Agent 编排/反思/工具网关/报告（AC-03/04/06）",
     )
     resolved_db = str(db_path or config.db_path())
@@ -193,12 +212,21 @@ def create_app(
     # 启动期补偿上次遗留的 outbox 任务（此时尚未启用故障注入，避免启动期 IO 消耗一次性注入配额）
     try:
         reporting.drain_outbox(resolved_db)
+        reporting.check_outbox_backlog(resolved_db)
     except Exception:  # pragma: no cover - 补偿失败仅记录
         logger.exception("outbox drain at startup failed")
     # 故障注入在 init_db / 启动补偿之后配置：初始化不应消耗注入配额；prod 下配置即启动失败
     app.state.faults = faults.configure(fault_spec, env=config.app_env())
     app.state.db_path = resolved_db
-    app.state.tokens = tokens if tokens is not None else load_tokens()
+    auth_config = OIDCConfig.from_env()
+    app.state.auth_config = auth_config
+    if tokens is not None:
+        app.state.tokens = tokens
+    elif auth_config.mode == "oidc":
+        # 纯 OIDC 模式不要求配置静态 VALUATION_TOKENS
+        app.state.tokens = {}
+    else:
+        app.state.tokens = load_tokens()
     app.state.params_store: ParamStore = get_default_store(config.params_path())
     app.state.clean_dir = str(clean_dir or config.clean_dir())
     app.state.clean_doc = json.loads(app.state.params_store.path.read_text(encoding="utf-8"))
@@ -208,22 +236,64 @@ def create_app(
         clean_doc=app.state.clean_doc,
         llm_client=llm_client if llm_client is not None else llm_mod.get_client(),
         checkpoint_path=checkpoint_path,
+        checkpoint_backend=checkpoint_backend,
+        checkpoint_dsn=checkpoint_dsn,
     )
 
     # ------------------------------ 中间件：Request-Id 与耗时 ------------------------------ #
+    def _route_label(request: Request, raw_path: str) -> str:
+        route = request.scope.get("route")
+        route_path = getattr(route, "path", None)
+        if raw_path.startswith("/ui"):
+            return "/ui"
+        if route_path and route_path != "/":
+            return route_path
+        if raw_path in ("/", "/healthz", "/metrics"):
+            return raw_path
+        return "/__unmatched__"
+
     @app.middleware("http")
     async def request_context(request: Request, call_next):
         rid = request.headers.get("X-Request-Id") or f"req_{uuid.uuid4().hex[:16]}"
         request.state.request_id = rid
         start = time.perf_counter()
-        response = await call_next(request)
-        response.headers["X-Request-Id"] = rid
-        response.headers["X-Elapsed-Ms"] = f"{(time.perf_counter() - start) * 1000:.2f}"
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Referrer-Policy", "no-referrer")
-        response.headers.setdefault("Cache-Control", "no-store")
-        return response
+        method = request.method
+        raw_path = request.url.path
+        with otel.span(
+            f"HTTP {method} {raw_path}",
+            kind="server",
+            attributes={"http.method": method, "http.target": raw_path, "valuation.request_id": rid},
+            headers=request.headers,
+        ) as sp:
+            request.state.trace_id = sp.trace_id
+            try:
+                response = await call_next(request)
+            except Exception:
+                elapsed = time.perf_counter() - start
+                label = _route_label(request, raw_path)
+                if label != "/metrics":
+                    metrics.observe_http(method, label, 500, elapsed)
+                raise
+            elapsed = time.perf_counter() - start
+            label = _route_label(request, raw_path)
+            sp.set_attribute("http.route", label)
+            sp.set_attribute("http.status_code", response.status_code)
+            params = request.scope.get("path_params") or {}
+            if params.get("run_id"):
+                sp.set_attribute("valuation.run_id", str(params["run_id"]))
+            if sp.trace_id:
+                sp.set_attribute("valuation.trace_id", sp.trace_id)
+            if label != "/metrics":
+                metrics.observe_http(method, label, response.status_code, elapsed)
+            response.headers["X-Request-Id"] = rid
+            response.headers["X-Elapsed-Ms"] = f"{elapsed * 1000:.2f}"
+            if sp.trace_id:
+                response.headers["X-Trace-Id"] = sp.trace_id
+            response.headers.setdefault("X-Content-Type-Options", "nosniff")
+            response.headers.setdefault("X-Frame-Options", "DENY")
+            response.headers.setdefault("Referrer-Policy", "no-referrer")
+            response.headers.setdefault("Cache-Control", "no-store")
+            return response
 
     # ------------------------------ 统一错误处理 ------------------------------ #
     @app.exception_handler(EngineError)
@@ -288,13 +358,47 @@ def create_app(
         return _error_response(500, "E5000", "服务内部错误，请稍后重试（可用 request_id 追溯）", rid)
 
     # ------------------------------ 公共接口 ------------------------------ #
+    @app.get("/metrics", include_in_schema=False)
+    def metrics_endpoint(request: Request):
+        """Prometheus 文本格式指标（P1-7）；设置 VALUATION_METRICS_TOKEN 时需 Bearer / X-Metrics-Token。"""
+        expected = os.environ.get("VALUATION_METRICS_TOKEN", "").strip()
+        if expected:
+            auth = request.headers.get("Authorization", "")
+            supplied = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("X-Metrics-Token", "").strip()
+            if not supplied or not hmac.compare_digest(supplied, expected):
+                raise HTTPException(status_code=401, detail="metrics token 缺失或无效", headers={"WWW-Authenticate": "Bearer"})
+        try:
+            stats = reporting.outbox_stats(request.app.state.db_path)
+            metrics.set_backlog(pending=stats["pending"], dead=stats["dead"], dead_letters=stats["dead_letters"])
+        except Exception:  # pragma: no cover
+            pass
+        try:
+            chain = db.verify_audit_chain(request.app.state.db_path)
+            metrics.set_audit_chain_valid(bool(chain.get("valid")))
+        except Exception:  # pragma: no cover
+            pass
+        body, ctype = metrics.render_metrics()
+        return Response(content=body, media_type=ctype)
+
     @app.get("/healthz")
     def healthz(request: Request):
+        runtime = getattr(request.app.state, "agent_runtime", None)
+        gw = getattr(runtime, "gateway", None)
         body = {
             "status": "ok",
             "service": "valuation-api",
+            "version": app.version,
             "engine_version": ENGINE_VERSION,
             "data_version": request.app.state.params_store.data_version,
+            "observability": {
+                "otel_enabled": otel.enabled(),
+                "prometheus": metrics.PROMETHEUS_AVAILABLE,
+                "metrics_path": "/metrics",
+            },
+            "limiter_backend": getattr(gw, "limiter_backend", None),
+            "checkpointer_backend": getattr(runtime, "checkpointer_backend", None),
+            "auth_mode": getattr(getattr(request.app.state, "auth_config", None), "mode", "token"),
+            "object_store": storage.object_store_info(),
         }
         # 仅在非生产且启用注入时暴露（便于演练脚本断言注入已生效）；空则不下发该字段
         if request.app.state.faults.enabled():
@@ -665,7 +769,10 @@ def create_app(
         offset: int = Query(0, ge=0),
         principal: Principal = Depends(require_permission("alert:read", "alert.read")),
     ):
-        rows, total = db.list_alerts(request.app.state.db_path, principal.tenant_id, limit, offset)
+        rows, total = db.list_alerts(
+            request.app.state.db_path, principal.tenant_id, limit, offset,
+            include_global=principal.role in ("admin", "auditor"),
+        )
         return {
             "items": [db.alert_row_to_dict(r) for r in rows],
             "total": total, "limit": limit, "offset": offset,
@@ -813,7 +920,8 @@ def create_app(
         principal: Principal = Depends(require_permission("audit:read", "audit.read")),
     ):
         items = db.list_outbox(request.app.state.db_path, status=status)
-        return {"items": items, "total": len(items), "request_id": request.state.request_id}
+        return {"items": items, "total": len(items), "stats": reporting.outbox_stats(request.app.state.db_path),
+                "request_id": request.state.request_id}
 
     @app.get("/api/v1/dead-letters")
     def list_dead_letters_endpoint(
@@ -821,7 +929,57 @@ def create_app(
         principal: Principal = Depends(require_permission("audit:read", "audit.read")),
     ):
         items = db.list_dead_letters(request.app.state.db_path)
-        return {"items": items, "total": len(items), "request_id": request.state.request_id}
+        return {"items": items, "total": len(items), "stats": reporting.outbox_stats(request.app.state.db_path),
+                "request_id": request.state.request_id}
+
+    @app.post("/api/v1/dead-letters/{dead_letter_id}/replay")
+    def replay_dead_letter_endpoint(
+        dead_letter_id: int,
+        request: Request,
+        principal: Principal = Depends(require_permission("dead_letter:replay", "dead_letter.replay")),
+    ):
+        """死信重放（P1-8）：仅 admin 可执行；失败返回 502 并保留死信与 last_replay_error。"""
+        dl = db.get_dead_letter(request.app.state.db_path, dead_letter_id)
+        if dl is None:
+            raise HTTPException(status_code=404, detail="死信记录不存在")
+        payload = dl.get("payload") or {}
+        rep = db.get_report(request.app.state.db_path, payload.get("report_id") or "")
+        if rep is not None and rep.get("tenant_id") != principal.tenant_id:
+            alerts.emit_alert(
+                request.app.state.db_path, alert_type="CROSS_TENANT_ACCESS", severity="high",
+                tenant_id=rep.get("tenant_id"), actor_id=principal.user_id, actor_role=principal.role,
+                request_id=request.state.request_id, resource_type="dead_letter", resource_id=str(dead_letter_id),
+                detail={"action": "dead_letter.replay", "actor_tenant": principal.tenant_id, "resource_tenant": rep.get("tenant_id")},
+            )
+            raise HTTPException(status_code=404, detail="死信记录不存在")
+        try:
+            out = reporting.replay_dead_letter(request.app.state.db_path, dead_letter_id)
+        except reporting.DeadLetterReplayError as exc:
+            try:
+                db.append_audit(
+                    request.app.state.db_path, request_id=request.state.request_id, tenant_id=principal.tenant_id,
+                    actor_id=principal.user_id, actor_role=principal.role, action="dead_letter.replay",
+                    resource_type="dead_letter", resource_id=str(dead_letter_id), outcome="denied",
+                    detail={"code": exc.code, "message": exc.message[:200], "source": dl.get("source")},
+                )
+            except Exception:  # pragma: no cover
+                pass
+            if exc.status_code >= 500:
+                alerts.emit_alert(
+                    request.app.state.db_path, alert_type="DEAD_LETTER_REPLAY_FAILED", severity="high",
+                    tenant_id=principal.tenant_id, actor_id=principal.user_id, actor_role=principal.role,
+                    request_id=request.state.request_id, resource_type="dead_letter", resource_id=str(dead_letter_id),
+                    detail={"code": exc.code, "error": exc.message[:200], "source": dl.get("source")},
+                )
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
+        db.append_audit(
+            request.app.state.db_path, request_id=request.state.request_id, tenant_id=principal.tenant_id,
+            actor_id=principal.user_id, actor_role=principal.role, action="dead_letter.replay",
+            resource_type="dead_letter", resource_id=str(dead_letter_id), outcome="success",
+            detail={"report_id": out.get("report_id"), "sha256": out.get("sha256"), "source": dl.get("source")},
+        )
+        out["request_id"] = request.state.request_id
+        return out
 
     @app.get("/api/v1/reports/{report_id}/download")
     def download_report(
@@ -848,6 +1006,11 @@ def create_app(
                           resource_id=report_id, reason="not_owner")
             raise HTTPException(status_code=403, detail="无权下载该报告")
         content = report.get("content") or reporting.read_report_file(report_id)
+        if not content:
+            try:
+                content = reporting.read_report_object(report_id)
+            except Exception:  # noqa: BLE001 - 对象存储读取失败时走 404 语义，不泄露内部错误
+                content = None
         if not content:
             raise HTTPException(status_code=404, detail=f"报告内容不可用（状态：{report['status']}，错误：{report.get('error')}）")
         return HTMLResponse(
@@ -890,6 +1053,7 @@ def create_app(
         db.insert_param_release(
             request.app.state.db_path, release_id=release_id, tenant_id=principal.tenant_id,
             data_version=body.data_version, payload=body.payload, note=body.note, created_by=principal.user_id,
+            effective_from=body.effective_from, effective_until=body.effective_until,
         )
         row = db.get_param_release(request.app.state.db_path, release_id)
         row["requires_second_approver"] = True
@@ -902,10 +1066,33 @@ def create_app(
         offset: int = Query(0, ge=0),
         principal: Principal = Depends(require_permission("param:query", "param.list")),
     ):
+        db.expire_param_releases(request.app.state.db_path)
         rows, total = db.list_param_releases(
             request.app.state.db_path, principal.tenant_id, limit=limit, offset=offset,
         )
         return {"items": rows, "total": total, "limit": limit, "offset": offset}
+
+    @app.get("/api/v1/param-releases/active")
+    def active_param_release_endpoint(
+        request: Request,
+        month: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+        principal: Principal = Depends(require_permission("param:query", "param.list")),
+    ):
+        db.expire_param_releases(request.app.state.db_path)
+        row = db.get_active_param_release(request.app.state.db_path, principal.tenant_id, month=month)
+        return {"item": row, "month": month, "request_id": request.state.request_id}
+
+    @app.get("/api/v1/param-releases/{release_id}")
+    def get_param_release_endpoint(
+        release_id: str,
+        request: Request,
+        principal: Principal = Depends(require_permission("param:query", "param.list")),
+    ):
+        row = db.get_param_release(request.app.state.db_path, release_id)
+        if row is None or row["tenant_id"] != principal.tenant_id:
+            raise HTTPException(status_code=404, detail="参数发布单不存在")
+        row["requires_second_approver"] = row.get("status") == "draft"
+        return row
 
     @app.post("/api/v1/param-releases/{release_id}/approve")
     def approve_param_release_endpoint(
@@ -944,7 +1131,62 @@ def create_app(
             resource_type="param_release", resource_id=release_id, outcome="success",
             detail={"status": status, "created_by": row.get("created_by")},
         )
-        return {"id": release_id, "status": status, "approved_by": principal.user_id, "note": (body or ParamReleaseDecisionRequest()).note}
+        # P1-6 发布闭环：effective 后自动生成候选 → DQ 严格门禁 → 黄金用例重生成/对齐 → 差异报告
+        pipeline_result = param_pipeline.run_release_pipeline(request.app.state.db_path, release_id)
+        report = pipeline_result["report"]
+        final_status = pipeline_result["status"]
+        golden = report.get("golden") or {}
+        dq = report.get("dq") or {}
+        gate_summary = {
+            "passed": bool(report.get("passed")),
+            "status": final_status,
+            "dq": {"passed": dq.get("passed"), "high_unwaived_issues": dq.get("high_unwaived_issues", 0),
+                   "unwaived_issues": dq.get("unwaived_issues", 0)},
+            "golden": {"passed": golden.get("passed"), "aligned": golden.get("aligned"), "total": golden.get("total"),
+                       "changed_vs_baseline_count": golden.get("changed_vs_baseline_count"),
+                       "changed_vs_baseline": (golden.get("changed_vs_baseline") or [])[:10]},
+            "candidate_path": report.get("candidate_path"),
+            "candidate_sha256": report.get("candidate_sha256"),
+            "error": report.get("error"),
+            "report_path": f"var/param_candidates/{release_id}/release_report.json",
+        }
+        try:
+            db.append_audit(
+                request.app.state.db_path, request_id=request.state.request_id, tenant_id=principal.tenant_id,
+                actor_id=principal.user_id, actor_role=principal.role, action="param.release.gate",
+                resource_type="param_release", resource_id=release_id,
+                outcome="success" if report.get("passed") else "failure",
+                detail={"status": final_status, "data_version": row.get("data_version"),
+                        "dq_high": dq.get("high_unwaived_issues", 0), "golden_aligned": golden.get("aligned"),
+                        "golden_total": golden.get("total"), "changed": golden.get("changed_vs_baseline_count")},
+            )
+        except Exception:  # pragma: no cover - 审计失败不改变已生效/已失败判定
+            pass
+        return {"id": release_id, "status": final_status, "approved_by": principal.user_id,
+                "note": (body or ParamReleaseDecisionRequest()).note, "gate": gate_summary}
+
+    @app.post("/api/v1/param-releases/{release_id}/revoke")
+    def revoke_param_release_endpoint(
+        release_id: str,
+        request: Request,
+        body: ParamReleaseRevokeRequest | None = None,
+        principal: Principal = Depends(require_permission("param:approve", "param.revoke")),
+    ):
+        row = db.get_param_release(request.app.state.db_path, release_id)
+        if row is None or row["tenant_id"] != principal.tenant_id:
+            raise HTTPException(status_code=404, detail="参数发布单不存在")
+        reason = (body or ParamReleaseRevokeRequest()).reason
+        try:
+            status = db.revoke_param_release(request.app.state.db_path, release_id, revoked_by=principal.user_id, reason=reason)
+        except sqlite3.IntegrityError:
+            raise HTTPException(status_code=409, detail="当前状态不可撤回（仅 effective 可撤回）") from None
+        db.append_audit(
+            request.app.state.db_path, request_id=request.state.request_id, tenant_id=principal.tenant_id,
+            actor_id=principal.user_id, actor_role=principal.role, action="param.release.revoke",
+            resource_type="param_release", resource_id=release_id, outcome="success",
+            detail={"status": status, "reason": reason[:120], "data_version": row.get("data_version")},
+        )
+        return {"id": release_id, "status": status, "revoked_by": principal.user_id, "reason": reason}
 
     @app.post("/api/v1/param-releases/{release_id}/reject")
     def reject_param_release_endpoint(

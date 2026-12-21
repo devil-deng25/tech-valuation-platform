@@ -121,3 +121,29 @@ POST /api/v1/agent/runs
 | Phase 2（已完成） | 定时 ETL（`etl.yml`）、参数发布双人审批、PostgreSQL 16 适配、提示注入防护 | Phase 2 遗留 |
 | Phase 3（已完成） | Agent 编排（LangGraph：Plan-and-Solve + ReAct）、工具网关、反思 L1+L2 | AC-03 |
 | Phase 4（已完成） | 轻量静态前端 + Jinja2 报告渲染 + Playwright E2E | AC-06 |
+
+---
+
+## 9. P1 企业上线硬化（v0.5.0）
+
+| 项 | 架构变化 | 主要模块 | 验收 / 测试 |
+|---|---|---|---|
+| P1-5 多 worker 状态外置 | 限流状态从进程内滑动窗口升级为 Redis Lua ZSET 滑动窗口（故障自动降级内存并计指标）；LangGraph 检查点支持 `PostgresSaver`（`ConnectionPool`），崩溃后任意 worker 可 `resume` | `app/limiter.py`、`app/orchestrator.py`、`app/main.py` | `tests/test_multiworker_state.py`、`scripts/verify_multiworker.py`（双 worker SIGKILL 续跑 + Redis 限流合计放行 2 次） |
+| P1-6 参数发布闭环 | 生效前重算 67 条黄金用例 + DQ 严格门禁，产出候选参数与差异报告；发布单支持生效窗口、自动过期、撤回、详情；ETL 工作流插入候选发布门禁步骤 | `app/param_pipeline.py`、`app/db.py`、`app/main.py`、`scripts/param_release_check.py`、`.github/workflows/etl.yml` | `tests/test_param_release_pipeline.py`、`tests/test_param_release.py` |
+| P1-7 可观测性 | Prometheus 指标 + OpenTelemetry HTTP/工具 span（traceparent 透传）+ Grafana 看板 + 告警规则 + SLO Runbook；`/healthz` 暴露关键后端状态 | `app/metrics.py`、`app/otel.py`、`app/main.py`、`deploy/`、`docs/OBSERVABILITY.md` | `tests/test_observability.py` |
+| P1-8 审计与补偿加固 | outbox 积压/超龄/死信系统级告警；死信重放（仅 admin、租户校验、失败保留原因）；审计归档校验脚本（哈希链 + 清单 SHA-256 + HMAC 锚 + 外部复制钩子）+ 每周校验工作流 | `app/reporting.py`、`app/db.py`、`app/policy.py`、`app/main.py`、`scripts/audit_archive_verify.py`、`.github/workflows/audit-verify.yml` | `tests/test_audit_ops.py`、`scripts/audit_archive_verify.py --self-test` |
+| P1-9 安全工程化 | Dependabot（pip/actions/docker）、pip-audit、CodeQL、gitleaks、提示注入红队语料 50 恶意（10 类）+ 14 良性；`doc_extract` 注入命中行全量剥离（不受展示截断限制）并补 `提示风险` 语序规则；完整威胁模型写入 `SECURITY.md` | `.github/workflows/security.yml`、`.github/dependabot.yml`、`tests/fixtures/redteam_docs.jsonl`、`tests/test_redteam_corpus.py`、`app/doc_extract.py`、`SECURITY.md` | security workflow + 93 项红队/注入测试 |
+| P1-10 SSO 与企业存储 | 认证支持 OIDC/JWT（JWKS URL/离线文件、HS 显式密钥、算法白名单、iss/aud/exp/sub/角色/租户校验）与 `hybrid` 过渡；对象存储抽象 `ObjectStore`（本地 / S3 兼容 MinIO·OSS）并接入报告渲染、outbox 与死信重放 | `app/security.py`、`app/storage.py`、`app/reporting.py`、`app/main.py` | `tests/test_oidc_auth.py`、`tests/test_storage_s3.py`（含 CI MinIO 真实回归） |
+
+**运行时拓扑（多 worker / 生产）**：
+
+```
+               ┌─────────── FastAPI workers × N ───────────┐
+  Client ──► LB │ auth(token|oidc|hybrid) → RBAC → routes  │──► PostgreSQL（主库 + Audit + LangGraph checkpoint）
+               │ agent graph (Plan-and-Solve/ReAct)         │──► Redis（共享滑动窗口限流，故障降级内存）
+               │ tool gateway / reflection / param pipeline │──► Object Store（local | S3/MinIO/OSS）
+               └────────────────────────────────────────────┘──► Prometheus scrape /metrics + OTLP Collector
+                                                             └──► Secret/CI: pip-audit · CodeQL · gitleaks · 红队 · 审计归档
+```
+
+**兼容性说明**：新增依赖均为可选 extras；默认安装（`pip install -e services/api`）仍以 SQLite + 本地存储 + 静态 Token 运行。base 安装下 `metrics` 自动空操作、`otel` 降级空句柄、`storage` 使用本地后端、`security` 使用静态 Token、`limiter` 使用内存滑动窗口；需要对应能力时装入 `[postgres]` / `[redis]` / `[observability]` / `[auth]` / `[s3]`。

@@ -88,6 +88,16 @@ jobs:
             git checkout -- data/
           fi
 
+      - name: 5b) 参数发布候选门禁（P1-6：DQ 严格 + 黄金用例重生成/引擎对齐 + 差异报告）
+        id: release_gate
+        env:
+          DATA_VERSION: ${{ inputs.data_version }}
+        run: |
+          set -euo pipefail
+          DV="$(python -c "import json; print(json.load(open('data/clean/params_clean.json', encoding='utf-8'))['data_version'])")"
+          if [ -n "${DATA_VERSION:-}" ]; then DV="$DATA_VERSION"; fi
+          python scripts/param_release_check.py --data-version "$DV" --release-id "etl-${GITHUB_RUN_ID}" --out var/etl_param_release_report.json
+
       - name: 6) 汇总结果
         id: summary
         if: always()
@@ -103,8 +113,17 @@ jobs:
           lines = [
               f"data_version: `{clean.get('data_version')}`",
               f"dq_status: `{status}`",
-              f"fetch: `${{ steps.fetch.outcome }}` / degraded_gate: `${{ steps.degraded_gate.outcome }}` / dq: `${{ steps.dq.outcome }}` / reproducibility: `${{ steps.reproducibility.outcome }}` / semantic: `${{ steps.semantic.outcome }}`",
+              f"fetch: `${{ steps.fetch.outcome }}` / degraded_gate: `${{ steps.degraded_gate.outcome }}` / dq: `${{ steps.dq.outcome }}` / reproducibility: `${{ steps.reproducibility.outcome }}` / semantic: `${{ steps.semantic.outcome }}` / release_gate: `${{ steps.release_gate.outcome }}`",
           ]
+          rp = pathlib.Path("var/etl_param_release_report.json")
+          if rp.exists():
+              r = json.loads(rp.read_text(encoding="utf-8"))
+              g = r.get("golden") or {}
+              d = r.get("dq") or {}
+              lines.append(
+                  f"release_gate_report: passed=`{r.get('passed')}` dq_high_unwaived=`{d.get('high_unwaived_issues')}` "
+                  f"golden_aligned=`{g.get('aligned')}/{g.get('total')}` changed_vs_baseline=`{g.get('changed_vs_baseline_count')}`"
+              )
           out = "\n".join(lines)
           print(out)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
@@ -122,6 +141,7 @@ jobs:
             data/raw/eastmoney_lpr_snapshot.json
             data/clean/dq_issues.json
             data/clean/params_clean.json
+            var/etl_param_release_report.json
             var_etl_summary.txt
           if-no-files-found: warn
 
@@ -154,6 +174,7 @@ jobs:
           **合并前检查清单**（见 docs/DATA_GOVERNANCE.md §6）：
           - [ ] 如为新参数月份：把 \`${DATA_VERSION:-params-YYYY.MM.N}\` 写入 pyproject / 任务参数并运行 \`make goldens\`
           - [ ] DQ 状态为 passed / review_medium（review_required 需书面复核结论）
+          - [ ] 参数发布门禁报告 \`var/etl_param_release_report.json\`：golden 67/67 对齐，差异用例已逐条复核（P1-6）
           - [ ] CHANGELOG 写明变化月份与影响的测算
           EOF
           )"
