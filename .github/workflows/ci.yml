@@ -203,7 +203,7 @@ jobs:
           if-no-files-found: ignore
 
   s3:
-    name: S3/MinIO 对象存储回归（P1-10 + AC-02 F20 补偿重放）
+    name: S3 对象存储回归（P1-10 + AC-02 F20 补偿重放）
     runs-on: ubuntu-latest
     needs: test
     steps:
@@ -216,26 +216,25 @@ jobs:
         run: |
           python -m pip install -q --upgrade pip
           pip install -q -e packages/engine -e "services/api[dev,s3]"
-      - name: 启动 MinIO（S3 兼容端点）
+          pip install -q "moto[server]>=5"
+      - name: 启动 Moto S3 兼容服务（不依赖 Docker Hub 的 MinIO 镜像）
         run: |
-          docker run -d --name valuation-minio -p 9000:9000 \
-            -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
-            minio/minio:RELEASE.2024-12-18T13-15-44Z server /data
+          nohup moto_server -H 127.0.0.1 -p 9000 > /tmp/moto_s3.log 2>&1 &
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:9000/minio/health/live > /dev/null; then echo "MinIO ready"; exit 0; fi
+            if curl -s -o /dev/null http://127.0.0.1:9000/; then echo "S3 endpoint ready"; exit 0; fi
             sleep 1
           done
-          docker logs valuation-minio --tail=100
+          cat /tmp/moto_s3.log
           exit 1
-      - name: S3 适配器单元 + 真实 MinIO 回归（含 AC-02 F20：故障注入→outbox→死信→重放）
+      - name: S3 适配器单元 + 真实 S3 端点回归（含 AC-02 F20：故障注入→outbox→死信→重放）
         env:
           VALUATION_TEST_S3_ENDPOINT: http://127.0.0.1:9000
-          VALUATION_TEST_S3_ACCESS_KEY: minioadmin
-          VALUATION_TEST_S3_SECRET_KEY: minioadmin
+          VALUATION_TEST_S3_ACCESS_KEY: testing
+          VALUATION_TEST_S3_SECRET_KEY: testing
         run: python -m pytest -p no:warnings tests/test_storage_s3.py -v
-      - name: 清理 MinIO
-        if: always()
-        run: docker rm -f valuation-minio || true
+      - name: 失败时输出 S3 端点日志
+        if: failure()
+        run: cat /tmp/moto_s3.log || true
 
   compose:
     name: 容器运行冒烟（Compose：/ui/ + Agent 全流程 + 重启持久化）

@@ -41,7 +41,7 @@
 
 ### Changed
 - `services/api/pyproject.toml`：版本 `0.4.1 → 0.5.0`；新增可选 extras：`redis`、`observability`、`auth`、`s3`，`postgres` 增加 `langgraph-checkpoint-postgres` / `psycopg-pool`，`dev` 增加 `fakeredis` / `lupa`。
-- CI `ci.yml`：test job 安装完整 extras；`postgres` job 追加多 worker 验收（`verify_multiworker.py`）；新增 `s3` job（MinIO 服务容器 + `tests/test_storage_s3.py` 真实回归与 F20 补偿重放）。
+- CI `ci.yml`：test job 安装完整 extras；`postgres` job 追加多 worker 验收（`verify_multiworker.py`）；新增 `s3` job（Moto S3 兼容端点 + `tests/test_storage_s3.py` 真实回归与 F20 补偿重放；不依赖 Docker Hub 的 MinIO 镜像）。
 - `Dockerfile`：安装全部 P1 extras；`docker-compose.yml` 镜像升级 0.5.0，支持可选 profile：`state`（Redis）、`s3`（MinIO）、`obs`（Prometheus + Grafana），并透传新增环境变量。
 - 文档：新增 `docs/OBSERVABILITY.md`；`docs/API.md`、`docs/ARCHITECTURE.md`、`docs/DATA_GOVERNANCE.md`、`README.md` 同步端点、架构、治理与验收说明。
 - 脚本/运维：`scripts/audit_archive_verify.py`、`scripts/param_release_check.py`、`scripts/verify_multiworker.py`。
