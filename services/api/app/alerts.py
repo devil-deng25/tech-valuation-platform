@@ -10,13 +10,17 @@ import json
 import logging
 import os
 import threading
+import time
 import urllib.request
 from datetime import datetime, timezone
 from typing import Any
 
-from . import db
+from . import db, faults
 
 logger = logging.getLogger("valuation.alert")
+
+# 故障注入「告警通道挂起」的模拟时长（秒）：只发生在后台线程，不阻塞业务
+HANG_SECONDS = 2.5
 
 
 def emit_alert(
@@ -68,6 +72,15 @@ def emit_alert(
     logger.warning("SECURITY_ALERT %s", json.dumps(record, ensure_ascii=False, separators=(",", ":")))
 
     webhook = os.environ.get("VALUATION_ALERT_WEBHOOK")
+    hang = faults.controller().hit("alert_hang")
+    if hang:
+        # 故障注入：模拟告警通道挂起。必须发生在后台线程，业务响应不受影响（AC-02 F11）
+        def _hang() -> None:
+            time.sleep(HANG_SECONDS)
+            logger.warning("ALERT_CHANNEL_HANG_SIMULATED seconds=%s", HANG_SECONDS)
+
+        threading.Thread(target=_hang, daemon=True).start()
+        return alert_id
     if webhook:
         def _post() -> None:
             try:

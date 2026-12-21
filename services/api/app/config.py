@@ -22,3 +22,12 @@ def clean_dir() -> Path:
 def params_path() -> Path | None:
     env = os.environ.get("VALUATION_PARAMS_PATH")
     return Path(env).expanduser() if env else None
+
+
+def calc_budget_ms() -> int:
+    """单次计算耗时预算（毫秒）；<=0 表示不限制。超预算返回 504 E3002。"""
+    raw = os.environ.get("VALUATION_CALC_BUDGET_MS", "0").strip() or "0"
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 0
