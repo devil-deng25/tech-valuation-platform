@@ -205,14 +205,22 @@ jobs:
           set -euo pipefail
           curl -fsS http://127.0.0.1:8000/ui/ | grep -q "app.js"
           test "$(curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/ui/app.js)" = "200"
-          BODY='{"input":{"name":"CI 固态电池正极材料技术","achievement_type":"发明专利","acquisition_way":"自主研发","transaction_purpose":"转让实施一次性定价","base_date":"2026-07","apply_date":"2024-05","start_date":"2023-03","end_date":"2025-10","life_years":20,"rd_expense":"560","material_cost":"40","travel_cost":"20","other_cost":"20","staff_total":"260","items_count":4,"implementation_times":4}}'
-          curl -fsS -X POST http://127.0.0.1:8000/api/v1/agent/runs -H "Authorization: Bearer ci-analyst-token" -H "Content-Type: application/json" -d "$BODY" > /tmp/run.json
+          python3 - <<'PY'
+          import json
+          g = json.load(open("tests/golden/cases.json", encoding="utf-8"))
+          case = next(c for c in g["cases"] if c["id"] == "G01")
+          json.dump({"input": case["input"]}, open("/tmp/body.json", "w", encoding="utf-8"), ensure_ascii=False)
+          open("/tmp/expected", "w", encoding="utf-8").write(case["expected"]["eval_value"])
+          print("golden G01 expected:", case["expected"]["eval_value"])
+          PY
+          curl -fsS -X POST http://127.0.0.1:8000/api/v1/agent/runs -H "Authorization: Bearer ci-analyst-token" -H "Content-Type: application/json" -d @/tmp/body.json > /tmp/run.json
           python3 - <<'PY'
           import json
           d = json.load(open("/tmp/run.json"))
-          print({k: d.get(k) for k in ("run_id", "status", "eval_value", "report_id")})
+          exp = open("/tmp/expected", encoding="utf-8").read().strip()
+          print({k: d.get(k) for k in ("run_id", "status", "eval_value", "report_id")}, "expected:", exp)
           assert d["status"] == "succeeded", d
-          assert d["eval_value"] == "1093.672188", d["eval_value"]
+          assert d["eval_value"] == exp, d["eval_value"]
           assert d["report_id"], d
           open("/tmp/report_id", "w").write(d["report_id"])
           PY

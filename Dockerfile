@@ -23,6 +23,8 @@ RUN pip install --no-cache-dir "fastapi>=0.110" "uvicorn[standard]>=0.29" "pydan
 
 # 参数层（引擎唯一消费的只读数据）
 COPY data/clean /app/data/clean
+# L2 反思交叉核验的独立参考实现（纯标准库，不依赖引擎；运行期 reflect_check 需加载）
+COPY scripts/generate_golden_cases.py /app/scripts/generate_golden_cases.py
 
 RUN useradd --create-home --uid 10001 appuser && mkdir -p /data && chown -R appuser:appuser /data
 USER appuser
