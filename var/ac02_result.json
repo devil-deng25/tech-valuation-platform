@@ -1,0 +1,518 @@
+{
+ "ac02_pass": true,
+ "classes": 14,
+ "trials_per_class": 3,
+ "executions": 42,
+ "classes_passed": 14,
+ "classes_failed": 0,
+ "criteria": "14 类故障 ×3 次，每次均按预期降级（状态码/错误码/回滚/标记/不阻塞/fail-fast）",
+ "generated_at": "2026-12-21T02:37:33Z",
+ "results": [
+  {
+   "id": "F01",
+   "name": "参数层读失败 → 409 E2001（非 500、无空值）",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 11499.6,
+     "observed": {
+      "status": 409,
+      "code": "E2001"
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 11375.8,
+     "observed": {
+      "status": 409,
+      "code": "E2001"
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 11554.5,
+     "observed": {
+      "status": 409,
+      "code": "E2001"
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F02",
+   "name": "参数缺失月份 → 409 E2003",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 11534.5,
+     "observed": {
+      "status": 409,
+      "code": "E2003"
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 12166.8,
+     "observed": {
+      "status": 409,
+      "code": "E2003"
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 11878.3,
+     "observed": {
+      "status": 409,
+      "code": "E2003"
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F03",
+   "name": "参数过期 → 409 E2002（不静默取旧值）",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 11363.3,
+     "observed": {
+      "status": 409,
+      "code": "E2002"
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 11550.4,
+     "observed": {
+      "status": 409,
+      "code": "E2002"
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 11370.4,
+     "observed": {
+      "status": 409,
+      "code": "E2002"
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F04",
+   "name": "过期 + allow_stale → 出数但 high 告警并要求确认",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 11525.8,
+     "observed": {
+      "status": 200,
+      "warning": "DATA_STALE/high",
+      "requires_confirmation": true
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 11886.7,
+     "observed": {
+      "status": 200,
+      "warning": "DATA_STALE/high",
+      "requires_confirmation": true
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 11723.1,
+     "observed": {
+      "status": 200,
+      "warning": "DATA_STALE/high",
+      "requires_confirmation": true
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F05",
+   "name": "数据库写锁 → 503 E3001 + Retry-After，无半条记录",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 11188.3,
+     "observed": {
+      "status": 503,
+      "code": "E3001",
+      "records": 0
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 11540.6,
+     "observed": {
+      "status": 503,
+      "code": "E3001",
+      "records": 0
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 11382.5,
+     "observed": {
+      "status": 503,
+      "code": "E3001",
+      "records": 0
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F06",
+   "name": "数据库 IO 错误 → 读路径同样 503",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 11535.8,
+     "observed": {
+      "status": 503,
+      "code": "E3001"
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 11182.4,
+     "observed": {
+      "status": 503,
+      "code": "E3001"
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 11352.4,
+     "observed": {
+      "status": 503,
+      "code": "E3001"
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F07",
+   "name": "审计不可写 → 503 E4001 且业务回滚（fail-closed）",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 11213.2,
+     "observed": {
+      "status": 503,
+      "code": "E4001",
+      "records": 0,
+      "chain_valid": true
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 10848.6,
+     "observed": {
+      "status": 503,
+      "code": "E4001",
+      "records": 0,
+      "chain_valid": true
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 12895.5,
+     "observed": {
+      "status": 503,
+      "code": "E4001",
+      "records": 0,
+      "chain_valid": true
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F08",
+   "name": "幂等存储失败 → 业务继续 + X-Idempotency-Degraded",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 11014.9,
+     "observed": {
+      "status": 201,
+      "degraded": true
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 11021.7,
+     "observed": {
+      "status": 201,
+      "degraded": true
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 11007.5,
+     "observed": {
+      "status": 201,
+      "degraded": true
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F09",
+   "name": "计算变慢 800ms → 如实上报耗时且不残留",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 11834.2,
+     "observed": {
+      "status": 200,
+      "calc_ms": 800.539,
+      "first_ms": 808.4,
+      "next_ms": 5.2
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 12159.5,
+     "observed": {
+      "status": 200,
+      "calc_ms": 805.119,
+      "first_ms": 813.2,
+      "next_ms": 7.3
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 12010.1,
+     "observed": {
+      "status": 200,
+      "calc_ms": 804.209,
+      "first_ms": 812.2,
+      "next_ms": 6.5
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F10",
+   "name": "超预算 → 504 E3002 + 审计 timeout + 不落业务记录",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 12105.2,
+     "observed": {
+      "status": 504,
+      "code": "E3002",
+      "records": 0
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 11416.5,
+     "observed": {
+      "status": 504,
+      "code": "E3002",
+      "records": 0
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 12546.3,
+     "observed": {
+      "status": 504,
+      "code": "E3002",
+      "records": 0
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F11",
+   "name": "告警通道挂起 → 业务不被阻塞且告警落库",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 12426.3,
+     "observed": {
+      "status": 404,
+      "blocked_ms": 7.9,
+      "alert_recorded": true
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 11408.8,
+     "observed": {
+      "status": 404,
+      "blocked_ms": 7.9,
+      "alert_recorded": true
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 10845.5,
+     "observed": {
+      "status": 404,
+      "blocked_ms": 5.0,
+      "alert_recorded": true
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F12",
+   "name": "重复提交 10 次（同一幂等键）→ 仅 1 条记录、9 次回放",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "duration_ms": 11055.9,
+     "observed": {
+      "requests": 10,
+      "records": 1,
+      "replays": 9,
+      "chain_valid": true
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "duration_ms": 10694.7,
+     "observed": {
+      "requests": 10,
+      "records": 1,
+      "replays": 9,
+      "chain_valid": true
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "duration_ms": 11049.2,
+     "observed": {
+      "requests": 10,
+      "records": 1,
+      "replays": 9,
+      "chain_valid": true
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F13",
+   "name": "参数文件损坏 → 启动 fail-fast（不带病上线）",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "observed": {
+      "startup_failed": true,
+      "detail": "服务启动即退出（rc=1），日志：/var/folders/vk/gq2jvwd94mn0hgv2zf8qwpfh0000gp/T/ac02_uvicorn_18780.log"
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "observed": {
+      "startup_failed": true,
+      "detail": "服务启动即退出（rc=1），日志：/var/folders/vk/gq2jvwd94mn0hgv2zf8qwpfh0000gp/T/ac02_uvicorn_18780.log"
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "observed": {
+      "startup_failed": true,
+      "detail": "服务启动即退出（rc=1），日志：/var/folders/vk/gq2jvwd94mn0hgv2zf8qwpfh0000gp/T/ac02_uvicorn_18780.log"
+     }
+    }
+   ],
+   "passed": true
+  },
+  {
+   "id": "F14",
+   "name": "进程被杀（SIGKILL）→ 重启后记录/审计链/幂等全可用",
+   "trials": [
+    {
+     "trial": 1,
+     "ok": true,
+     "observed": {
+      "records_survived": 2,
+      "chain_valid": true,
+      "idempotency_replay": true,
+      "recovery_ms": 1340.2
+     }
+    },
+    {
+     "trial": 2,
+     "ok": true,
+     "observed": {
+      "records_survived": 2,
+      "chain_valid": true,
+      "idempotency_replay": true,
+      "recovery_ms": 829.8
+     }
+    },
+    {
+     "trial": 3,
+     "ok": true,
+     "observed": {
+      "records_survived": 2,
+      "chain_valid": true,
+      "idempotency_replay": true,
+      "recovery_ms": 827.2
+     }
+    }
+   ],
+   "passed": true
+  }
+ ]
+}
