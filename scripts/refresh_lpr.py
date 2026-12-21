@@ -36,6 +36,10 @@ API_BASE = (
 )
 SOURCE_NAME = "东方财富数据中心 RPTA_WEB_RATE（LPR 1Y/5Y 报价）"
 LPR_START_MONTH = "2019-08"
+# LPR 改革后首次报价日为 2019-08-20（1Y 4.25% / 5Y 4.85%）。东财 RPTA_WEB_RATE 同时包含
+# 改革前按日披露的旧 LPR（仅 LPR1Y、LPR5Y 为空），这些行既不是 5Y LPR 也不是改革后口径，
+# 必须在建快照时剔除，否则同月记录会被更早的行覆盖而丢失 lpr_5y（validate_snapshot 会拒收）。
+LPR_REFORM_DATE = "2019-08-20"
 
 # ---- AC-02 数据源韧性参数 ----
 MAX_ATTEMPTS = 3  # 首次 + 2 次重试（规划口径：重试 3 次 = 最多尝试 3 轮）
@@ -131,17 +135,24 @@ def build_snapshot(rows: list[dict]) -> dict:
         if r.get("LPR5Y") is None and r.get("LPR1Y") is None:
             continue
         trade_date = str(r.get("TRADE_DATE", ""))[:10]
-        if len(trade_date) < 7:
+        if len(trade_date) < 10:
+            continue
+        # 只取 LPR 改革（2019-08-20）起生效的报价；改革前的按日旧 LPR 仅含 1Y，不参与 5Y 口径。
+        if trade_date < LPR_REFORM_DATE:
             continue
         month = trade_date[:7]
-        if month < LPR_START_MONTH:
-            continue
         item: dict = {"trade_date": trade_date}
         if r.get("LPR5Y") is not None:
             item["lpr_5y"] = str(Decimal(str(r["LPR5Y"])) / Decimal(100))
         if r.get("LPR1Y") is not None:
             item["lpr_1y"] = str(Decimal(str(r["LPR1Y"])) / Decimal(100))
-        series[month] = item
+        prev = series.get(month)
+        if prev is None:
+            series[month] = item
+            continue
+        # 同月多条（上游改版后曾出现）：优先保留含 lpr_5y 的记录；同类则保留交易日更晚的一条。
+        if ("lpr_5y" in item, trade_date) > ("lpr_5y" in prev, prev["trade_date"]):
+            series[month] = item
     return {
         "source": {
             "name": SOURCE_NAME,

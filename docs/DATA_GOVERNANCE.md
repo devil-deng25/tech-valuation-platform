@@ -75,7 +75,7 @@ make perf        # 4) AC-05 性能回归（可选，CI 也会跑）
 
 | 能力 | 落地位置 | 说明 |
 |---|---|---|
-| 定时 ETL | `.github/workflows/etl.yml`（每月 1 日 02:00 UTC）+ `make etl` | `refresh_lpr --fetch` 抓 LPR 公开报价落快照 → `run_dq_pipeline --strict` → `check_data_reproducible`；成功且有变化自动开 PR（等待人工复核 data_version / 黄金用例）；失败自动开 Issue（`etl,alert` 标签，同标题去重）+ 可选 Webhook 推送 |
+| 定时 ETL | `.github/workflows/etl.yml`（每月 1 日 02:00 UTC）+ `make etl` | `refresh_lpr --fetch` 抓 LPR 公开报价落快照 → **降级门禁**（`data_source_degraded=true` 直接告警失败）→ `run_dq_pipeline --strict` → `check_data_reproducible` → **语义变更判定**（`scripts/etl_semantic_diff.py`，剔除时间戳/派生哈希，避免空 PR）；有实质变化自动开 PR（等待人工复核 data_version / 黄金用例）；失败自动开 Issue（`etl,alert` 标签，同标题去重）+ 可选 Webhook 推送 |
 | 参数发布审批流 | `param_releases` 表 + `/api/v1/param-releases`（创建 / 列表 / 批准 / 驳回）+ `param_publish` 工具 | 双人复核：创建人不可自批（409 + 审计 denied + `SELF_APPROVAL_FORBIDDEN` 告警）；`draft → effective / rejected` 终态不可逆；创建 / 批准 / 驳回均写哈希链审计 |
 | PostgreSQL 存储 | `services/api/app/pg.py` + `db.connect()` 自动路由 + `VALUATION_DB_URL` | `postgresql://...` 时主库走 PG（psycopg 3），SQLite 仍为默认可零依赖运行；DDL/占位符/`INSERT OR IGNORE`/`lastrowid`/`BEGIN IMMEDIATE` 自动翻译；异常统一映射到 `sqlite3.OperationalError / IntegrityError` |
 | 提示注入防护 | `services/api/app/doc_extract.py` + `RF-L1-009-INJECTION` + `tests/test_prompt_injection.py` | 10 类注入话术检测 → 命中行剥离（neutralize），文档始终按不可信数据解析；命中即反思 High / escalate_human → 阻断，不产出评估与报告 |

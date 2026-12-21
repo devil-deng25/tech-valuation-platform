@@ -1,8 +1,9 @@
 name: ETL · 月度参数刷新
 
-# P2-1 定时 ETL：每月 1 日 02:00 UTC 拉取 LPR 公开报价 → DQ 严格门禁 → 可复现校验。
-# - 成功且有数据变化：自动开 PR（分支 etl/monthly-YYYYMM），由人工复核 data_version 与黄金用例后再合并；
-# - 失败（抓取失败 / DQ high 未豁免 / 可复现校验失败）：自动开 Issue 告警（labels: etl, alert），并推送 Webhook（若配置了 secret）。
+# P2-1 定时 ETL：每月 1 日 02:00 UTC 拉取 LPR 公开报价 → 降级门禁 → DQ 严格门禁 → 可复现校验。
+# - 成功且有「实质数据变化」：自动开 PR（分支 etl/monthly-YYYYMM），由人工复核 data_version 与黄金用例后再合并；
+#   仅时间戳/派生哈希变化（scripts/etl_semantic_diff.py 判定）不会开空 PR；
+# - 失败（抓取降级 / DQ high 未豁免 / 可复现校验失败）：自动开 Issue 告警（labels: etl, alert，同标题去重）+ 可选 Webhook。
 on:
   schedule:
     - cron: "0 2 1 * *"
@@ -28,6 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -43,15 +46,49 @@ jobs:
         id: fetch
         run: python scripts/refresh_lpr.py --fetch
 
-      - name: 2) DQ 严格门禁（未豁免 high 级问题即失败）
+      - name: 2) 数据源降级门禁（抓取被降级 → 直接失败告警，绝不带着 degraded 标记开 PR）
+        id: degraded_gate
+        run: |
+          python - <<'PY'
+          import json, sys
+          from pathlib import Path
+          raw = json.loads(Path("data/raw/params_v1.8.json").read_text(encoding="utf-8"))
+          src = raw.get("source", {})
+          if src.get("data_source_degraded"):
+              print("UPSTREAM_DEGRADED:", src.get("data_source_degraded_reason"))
+              sys.exit(1)
+          snap = json.loads(Path("data/raw/eastmoney_lpr_snapshot.json").read_text(encoding="utf-8"))
+          meta = snap.get("source", {})
+          print(f"上游抓取正常：months={meta.get('months')} range={meta.get('range')} fetched_at={meta.get('fetched_at')}")
+          PY
+
+      - name: 3) DQ 严格门禁（未豁免 high 级问题即失败）
         id: dq
         run: python scripts/run_dq_pipeline.py --strict
 
-      - name: 3) 数据层可复现校验（离线重放与仓库内数据一致）
+      - name: 4) 数据层可复现校验（离线重放与仓库内数据一致）
         id: reproducibility
         run: python scripts/check_data_reproducible.py
 
-      - name: 4) 汇总结果
+      - name: 5) 语义变更判定（过滤仅时间戳/派生哈希变化）
+        id: semantic
+        run: |
+          set +e
+          python scripts/etl_semantic_diff.py
+          rc=$?
+          set -e
+          if [ "$rc" -eq 2 ]; then
+            echo "语义判定脚本执行错误"
+            exit 2
+          fi
+          if [ "$rc" -eq 0 ]; then
+            echo "SEMANTIC_CHANGED=1" >> "$GITHUB_ENV"
+          else
+            echo "SEMANTIC_CHANGED=0" >> "$GITHUB_ENV"
+            git checkout -- data/
+          fi
+
+      - name: 6) 汇总结果
         id: summary
         if: always()
         run: |
@@ -66,7 +103,7 @@ jobs:
           lines = [
               f"data_version: `{clean.get('data_version')}`",
               f"dq_status: `{status}`",
-              f"fetch: `${{ steps.fetch.outcome }}` / dq: `${{ steps.dq.outcome }}` / reproducibility: `${{ steps.reproducibility.outcome }}`",
+              f"fetch: `${{ steps.fetch.outcome }}` / degraded_gate: `${{ steps.degraded_gate.outcome }}` / dq: `${{ steps.dq.outcome }}` / reproducibility: `${{ steps.reproducibility.outcome }}` / semantic: `${{ steps.semantic.outcome }}`",
           ]
           out = "\n".join(lines)
           print(out)
@@ -88,20 +125,20 @@ jobs:
             var_etl_summary.txt
           if-no-files-found: warn
 
-      - name: 5a) 成功且有数据变化 → 创建 PR（等待人工复核 data_version / 黄金用例）
+      - name: 7a) 成功且有实质数据变化 → 创建 PR（等待人工复核 data_version / 黄金用例）
         if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DATA_VERSION: ${{ inputs.data_version }}
         run: |
-          if git diff --quiet -- data/; then
-            echo "数据无变化，无需发 PR"
+          if [ "${SEMANTIC_CHANGED:-0}" != "1" ]; then
+            echo "无实质数据变化（仅时间戳或零改动），不创建 PR"
             exit 0
           fi
           BRANCH="etl/monthly-$(date -u +%Y%m)"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$BRANCH"
+          git checkout -B "$BRANCH"
           git add data/
           git commit -m "chore(etl): 月度参数刷新 $(date -u +%Y-%m)"
           git push -f origin "$BRANCH"
@@ -109,6 +146,10 @@ jobs:
           ## ETL 月度刷新（自动生成，请人工复核后再合并）
 
           $(cat var_etl_summary.txt)
+
+          \`\`\`diff
+          $(git diff HEAD~1 --stat -- data/)
+          \`\`\`
 
           **合并前检查清单**（见 docs/DATA_GOVERNANCE.md §6）：
           - [ ] 如为新参数月份：把 \`${DATA_VERSION:-params-YYYY.MM.N}\` 写入 pyproject / 任务参数并运行 \`make goldens\`
@@ -124,7 +165,7 @@ jobs:
               gh pr create --base main --head "$BRANCH" --title "chore(etl): 月度参数刷新 $(date -u +%Y-%m)" --body "$BODY"
           fi
 
-      - name: 5b) 失败 → 创建告警 Issue（同一标题去重）+ Webhook
+      - name: 7b) 失败 → 创建告警 Issue（同一标题去重）+ Webhook
         if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

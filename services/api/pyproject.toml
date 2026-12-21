@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "valuation-api"
-version = "0.4.0"
+version = "0.4.1"
 description = "科技成果评估平台 API 服务（FastAPI + 哈希链审计 + RBAC 策略矩阵）"
 requires-python = ">=3.11"
 license = { text = "MIT" }

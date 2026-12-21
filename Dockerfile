@@ -8,7 +8,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/app/services/api \
     VALUATION_ENV=prod \
     VALUATION_DB_PATH=/data/valuation.db \
-    VALUATION_CLEAN_DIR=/app/data/clean
+    VALUATION_CLEAN_DIR=/app/data/clean \
+    VALUATION_REPORTS_DIR=/data/reports \
+    VALUATION_OBJECT_STORE_DIR=/data/objects
 
 WORKDIR /app
 

@@ -80,7 +80,7 @@ jobs:
           path: var/perf_ac05_result.json
 
   ac02:
-    name: AC-02 故障演练（14 类 × 3 次）
+    name: AC-02 故障演练（21 类 × 3 次，含 Agent 崩溃续跑）
     runs-on: ubuntu-latest
     needs: test
     steps:
@@ -94,7 +94,7 @@ jobs:
           python -m pip install -q --upgrade pip
           pip install -q -e packages/engine -e services/api
           pip install -q "pytest>=8" "httpx>=0.27"
-      - name: 演练（真实 uvicorn 子进程 + 注入 + SIGKILL 重启）
+      - name: 演练（真实 uvicorn 子进程 + 注入 + SIGKILL 重启 + Agent 断点续跑）
         run: python scripts/ac02_fault_injection.py --trials 3 --port 18780
       - name: 结果留档
         if: always()
@@ -183,6 +183,61 @@ jobs:
         env:
           VALUATION_TEST_PG_DSN: postgresql://postgres:postgres@127.0.0.1:5432/valuation_test
         run: python -m pytest -p no:warnings services/api/tests/test_pg_adapter.py -v
+
+  compose:
+    name: 容器运行冒烟（Compose：/ui/ + Agent 全流程 + 重启持久化）
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建并启动（prod 模式，注入 Token）
+        env:
+          VALUATION_TOKENS: '{"ci-admin-token":{"subject_id":"u-ci-admin","tenant_id":"t-ci","role":"admin"},"ci-analyst-token":{"subject_id":"u-ci-analyst","tenant_id":"t-ci","role":"analyst"}}'
+        run: |
+          docker compose up -d --build
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8000/healthz > /tmp/health.json; then break; fi
+            sleep 2
+          done
+          cat /tmp/health.json
+      - name: 冒烟断言（静态前端 + Agent 评估 + 报告下载 + 校验和）
+        run: |
+          set -euo pipefail
+          curl -fsS http://127.0.0.1:8000/ui/ | grep -q "app.js"
+          test "$(curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/ui/app.js)" = "200"
+          BODY='{"input":{"name":"CI 固态电池正极材料技术","achievement_type":"发明专利","acquisition_way":"自主研发","transaction_purpose":"转让实施一次性定价","base_date":"2026-07","apply_date":"2024-05","start_date":"2023-03","end_date":"2025-10","life_years":20,"rd_expense":"560","material_cost":"40","travel_cost":"20","other_cost":"20","staff_total":"260","items_count":4,"implementation_times":4}}'
+          curl -fsS -X POST http://127.0.0.1:8000/api/v1/agent/runs -H "Authorization: Bearer ci-analyst-token" -H "Content-Type: application/json" -d "$BODY" > /tmp/run.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open("/tmp/run.json"))
+          print({k: d.get(k) for k in ("run_id", "status", "eval_value", "report_id")})
+          assert d["status"] == "succeeded", d
+          assert d["eval_value"] == "1093.672188", d["eval_value"]
+          assert d["report_id"], d
+          open("/tmp/report_id", "w").write(d["report_id"])
+          PY
+          RID=$(cat /tmp/report_id)
+          curl -fsS -D /tmp/hdr.txt -o /tmp/report.html "http://127.0.0.1:8000/api/v1/reports/$RID/download" -H "Authorization: Bearer ci-analyst-token"
+          grep -qiE "^x-report-sha256: [0-9a-f]{64}" /tmp/hdr.txt
+          grep -q "评估" /tmp/report.html
+      - name: 重启容器后持久化校验（报告仍可下载且内容一致；数据/对象/检查点均在卷内）
+        run: |
+          set -euo pipefail
+          RID=$(cat /tmp/report_id)
+          docker compose restart api
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8000/healthz > /dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS -o /tmp/report2.html "http://127.0.0.1:8000/api/v1/reports/$RID/download" -H "Authorization: Bearer ci-analyst-token"
+          diff -q /tmp/report.html /tmp/report2.html
+          docker compose exec -T api sh -c 'ls -l /data/objects/reports /data/reports /data/valuation.db.ckpt.sqlite'
+      - name: 失败时输出容器日志
+        if: failure()
+        run: docker compose logs --tail=200
+      - name: 清理
+        if: always()
+        run: docker compose down -v
 
   docker:
     name: 镜像构建校验

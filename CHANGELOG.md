@@ -2,6 +2,25 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.1] - 2026-12-21
+
+**P0 发布后验证修复**：首次远端触发 ETL 暴露的两个真实缺陷（快照构建覆盖导致 2019-08 缺 `lpr_5y` 永远降级；时间戳变化被误判为数据变化）+ 容器持久化目录修正。
+
+### Fixed
+- **`scripts/refresh_lpr.py::build_snapshot`**：剔除 LPR 改革（2019-08-20）前的按日旧 LPR 行（仅 `LPR1Y`、`LPR5Y` 为空），同月多条时优先保留含 `lpr_5y` 且交易日更晚的记录。修复前 `2019-08` 会被更早的旧行覆盖而丢失 `lpr_5y`，`validate_snapshot` 永远拒收 → 每次 `--fetch` 都降级沿用旧快照、`data_source_degraded=true`。
+- **`.github/workflows/etl.yml`**：
+  - 新增「数据源降级门禁」：`params_v1.8.json.source.data_source_degraded=true` 时直接失败告警，不再带着 degraded 标记进入后续/开 PR；
+  - 新增「语义变更判定」（`scripts/etl_semantic_diff.py`）：递归剔除 `fetched_at / prepared_at / generated_at / raw_sha256 / lpr_snapshot_sha256` 等易变字段后再与 HEAD 比较，仅时间戳变化不开空 PR（并 `git checkout -- data/`）；
+  - `checkout` 使用 `fetch-depth: 0`；PR 创建带 `--label etl` 的降级回退；PR 描述增加 `git diff --stat` 摘要。
+- **`Dockerfile`**：新增 `VALUATION_REPORTS_DIR=/data/reports`、`VALUATION_OBJECT_STORE_DIR=/data/objects`，使报告与对象存储写入挂载卷 `/data`（此前默认落在 `/app/var/*`，非 root 用户不可写）；`docker-compose.yml` 镜像标签 `0.2.0 → 0.4.0`。
+- **AC-02 回归**：`tests/test_data_source_resilience.py` 新增 2 项快照构建回归（改革前旧行剔除 + 同月多条优先 5Y 行），测试数 312 → **314**。
+- **版本**：`services/api` 0.4.0 → **0.4.1**（`pyproject.toml` 与 FastAPI `version`）；`ENGINE_VERSION=cost-2026.1`、`data_version=params-2026.07.2` 不变。
+
+### Added
+- **CI `compose` job**：`docker compose up -d --build`（prod 模式注入 Token）→ 断言 `/ui/` 可访问、`POST /agent/runs` 返回 `succeeded` 且评估值为黄金值 `1093.672188`、报告可下载且带 `X-Report-Sha256` → `docker compose restart api` 后报告仍可下载且内容一致，并校验 `/data/objects/reports`、`/data/reports`、`/data/valuation.db.ckpt.sqlite` 均在卷内。
+- CI `ac02` job 显示名更新为「21 类 × 3 次，含 Agent 崩溃续跑」。
+- `.github/workflows/etl.yml` 在仓库设置允许 Actions 创建 PR、并预置 `etl` / `alert` 标签后，可自动开 PR/Issue（失败告警路径已在 run 50746163850 验证：自动创建 Issue）。
+
 ## [0.4.0] - 2026-12-21
 
 **企业级 Agent 平台**：LangGraph 编排（Plan-and-Solve + ReAct）+ 工具网关 + 反思 L1/L2 硬门槛 + 报告渲染与轻量前端 + Phase 2 遗留（定时 ETL、参数发布审批、PostgreSQL、提示注入防护）。六项验收 AC-01 ~ AC-06 全部达成。

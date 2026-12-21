@@ -179,6 +179,36 @@ def test_snapshot_validation_rejects_broken_upstream(trial):
         refresh.validate_snapshot(out_of_range, min_months=10)
 
 
+def test_build_snapshot_skips_pre_reform_rows_and_keeps_lpr_5y():
+    """回归：东财返回改革前按日旧 LPR（仅 1Y、5Y 为空）时，2019-08 必须取 08-20 改革首日报价。
+
+    旧实现按月直接覆盖：同月更早的行（LPR5Y=None）会盖掉 08-20 的 5Y 报价，
+    导致 validate_snapshot 永远以「2019-08 缺少 lpr_5y」拒收 → 每次 --fetch 都降级。
+    """
+    rows = [
+        {"TRADE_DATE": "2019-09-20 00:00:00", "LPR1Y": 4.20, "LPR5Y": 4.85},
+        {"TRADE_DATE": "2019-08-20 00:00:00", "LPR1Y": 4.25, "LPR5Y": 4.85},
+        {"TRADE_DATE": "2019-08-16 00:00:00", "LPR1Y": 4.31, "LPR5Y": None},
+        {"TRADE_DATE": "2019-08-01 00:00:00", "LPR1Y": 4.31, "LPR5Y": None},
+    ]
+    snap = refresh.build_snapshot(rows)
+    assert snap["series"]["2019-08"] == {"trade_date": "2019-08-20", "lpr_5y": "0.0485", "lpr_1y": "0.0425"}
+    assert snap["series"]["2019-09"]["lpr_5y"] == "0.0485"
+    refresh.validate_snapshot(snap, min_months=2)  # 不再因 2019-08 缺 5Y 被拒
+    # 改革前旧 LPR 行全部被剔除：若只剩 2019-08-16 之类无 5Y 的行，校验仍应拒收
+    pre_only = refresh.build_snapshot(rows[2:])
+    assert pre_only["series"] == {}
+
+
+def test_build_snapshot_prefers_row_with_lpr_5y_on_duplicate_month():
+    rows = [
+        {"TRADE_DATE": "2026-12-21 00:00:00", "LPR1Y": 3.0, "LPR5Y": None},
+        {"TRADE_DATE": "2026-12-20 00:00:00", "LPR1Y": 3.0, "LPR5Y": 3.5},
+    ]
+    snap = refresh.build_snapshot(rows)
+    assert snap["series"]["2026-12"]["lpr_5y"] == "0.035"
+
+
 @pytest.mark.parametrize("trial", TRIALS)
 def test_fetch_failure_degrades_to_existing_snapshot_without_overwrite(tmp_path, monkeypatch, trial):
     """端到端：--fetch 抓取失败 → 返回 0、快照字节不变、产出标记降级、写事件日志。"""
