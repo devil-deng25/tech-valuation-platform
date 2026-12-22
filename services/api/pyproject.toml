@@ -27,7 +27,7 @@ dev = [
     "ruff>=0.6",
     "playwright>=1.45",
     "fakeredis>=2.25",
-    "lupa>=2.0",
+    "lupa>=2.9",
 ]
 # PostgreSQL 主库 + 多 worker LangGraph checkpoint（langgraph-checkpoint-postgres）
 postgres = [
