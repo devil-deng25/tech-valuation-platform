@@ -28,11 +28,11 @@ jobs:
     name: 拉取数据 → DQ 门禁 → 开 PR / 告警
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -134,7 +134,7 @@ jobs:
 
       - name: 留档（快照 / DQ 报告 / 摘要）
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: etl-monthly-${{ github.run_id }}
           path: |
