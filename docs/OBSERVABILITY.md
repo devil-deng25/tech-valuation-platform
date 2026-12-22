@@ -36,7 +36,7 @@ curl -si -H 'traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-0
 ```json
 {
   "status": "ok",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "observability": {"otel_enabled": true, "prometheus": true, "metrics_path": "/metrics"},
   "limiter_backend": "redis",
   "checkpointer_backend": "postgres"

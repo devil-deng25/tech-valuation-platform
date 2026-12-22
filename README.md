@@ -2,11 +2,12 @@
 
 [![CI](https://github.com/devil-deng25/tech-valuation-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/devil-deng25/tech-valuation-platform/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![version](https://img.shields.io/badge/version-1.0.0-informational.svg)](CHANGELOG.md)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)](pyproject.toml)
 [![data_version](https://img.shields.io/badge/data_version-params--2026.07.2-informational.svg)](data/clean/params_clean.json)
 [![tests](https://img.shields.io/badge/tests-436%20passed%20%7C%205%20skipped-brightgreen.svg)](tests)
 
-把「一个能算的网页」改造成「**算得对、可追溯、可审计、可服务化、可被 Agent 安全调用、可多 worker 上线运行**」的评估平台。v0.5.0 完成企业上线硬化（P1）：多 worker 状态外置、参数发布门禁闭环、可观测性、审计归档与死信重放、安全工程化、OIDC/SSO 与 S3 对象存储。
+把「一个能算的网页」改造成「**算得对、可追溯、可审计、可服务化、可被 Agent 安全调用、可多 worker 上线运行**」的评估平台。**v1.0.0 正式版**：在 v0.5.0 企业上线硬化（多 worker 状态外置、参数发布门禁闭环、可观测性、审计归档与死信重放、安全工程化、OIDC/SSO 与 S3 对象存储）基础上，完成仓库治理与软件安全基线（分支保护、必需检查、Squash-only、CODEOWNERS、CI 最小权限、Dependabot 安全更新与私有漏洞报告）。
 
 > 起点是一个 WorkBuddy 分享版单文件 HTML（《科技成果评估_成本法自动测算工具 v1.7》，内嵌 45KB JS + 硬编码参数表）。本仓库是把它工程化的落地实现：确定性计算内核 + 数据治理闭环 + FastAPI 服务 + 权限矩阵与安全告警 + **LangGraph Agent 编排（Plan-and-Solve + ReAct）+ 反思硬门槛（L1 规则 + L2 交叉校验）+ 报告渲染与轻量前端** + 可验收的测试资产。
 
@@ -306,6 +307,7 @@ POST /api/v1/agent/runs
 | Phase 3（已完成） | Agent 编排（LangGraph：Plan-and-Solve + ReAct）、工具网关（鉴权/限流/幂等/超时/审计）、反思 L1+L2（L3 LLM 复核为可选增强） | AC-03 |
 | Phase 4（已完成） | 轻量静态前端（FastAPI 托管 `/ui/`）+ Jinja2 报告渲染 + 对象存储/outbox + Playwright E2E | AC-06 |
 | Phase 5 / P1（已完成，v0.5.0） | 多 worker 状态外置（Redis 限流 + PostgreSQL 检查点）、参数发布门禁闭环、Prometheus/OTel/Grafana 可观测性、审计归档与死信重放、安全工程化（依赖/静态/密钥扫描 + 红队语料）、OIDC/SSO 与 S3 对象存储 | 企业上线硬化 |
+| Phase 6 / v1.0.0（已完成，正式版） | 仓库治理与软件安全基线：main 分支保护 + 14 项必需检查 + 线性历史 + Squash-only、CODEOWNERS、CI 工作流最小权限、Dependabot 安全更新、私有漏洞报告、Secret scanning + Push protection | v1.0.0 GA |
 | 后续可选 | LLM 语义反思 L3（语义复核）、PDF 报告导出、文档 OCR 抽取适配器（已留接口 `doc_extract`）、数据契约增量、WORM/可信时间戳外部存证 | — |
 
 ---

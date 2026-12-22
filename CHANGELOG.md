@@ -2,6 +2,29 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.0.0] - 2026-12-22
+
+**首个正式版（GA）**：在 v0.5.0 企业上线硬化基础上完成仓库治理与软件安全基线加固，版本号统一升级为 `1.0.0`。
+
+### Added
+- **仓库治理与安全基线**：
+  - `main` 分支保护：必须通过 PR、14 项必需状态检查且分支与 main 保持最新、线性历史（仅 Squash 合并）、禁止 force push 与删除分支、要求解决对话；`enforce_admins=true`。
+  - 仓库合并策略：仅允许 Squash 合并、合并后自动删除源分支。
+  - 开启 Dependabot alerts 与 Dependabot Security updates、GitHub Private Vulnerability Reporting；Secret scanning 与 Push protection 保持开启。
+  - 新增 `.github/CODEOWNERS`（维护者负责全部路径，安全/发布路径优先评审）；补建 `dependencies` / `security` / `ci` 标签。
+  - `.github/workflows/ci.yml` 增加顶层 `permissions: contents: read`；`security.yml` / `audit-verify.yml` 保持只读，`etl.yml` 仅保留创建 PR/Issue 所需最小写权限。
+  - `SECURITY.md` 更新支持版本（1.0.x / 0.5.x / 0.4.x）、私有漏洞报告入口与仓库安全基线说明。
+- **文档与版本**：`README.md` 增加 `1.0.0` 版本徽章与 Phase 6 路线图；`docs/API.md`、`docs/OBSERVABILITY.md` 健康检查示例同步 `version=1.0.0`。
+
+### Changed
+- 版本号统一：`services/api/pyproject.toml`、FastAPI `version`、OpenTelemetry `service.version`、`docker-compose.yml` 镜像标签均由 `0.5.0 → 1.0.0`；`tests/test_observability.py` 断言同步。
+- 仓库开启分支保护后，所有变更通过 PR + 必需检查合并（本次安全配置通过 PR #9 合并到 main，提交 `15d0efe`）。
+
+### Verification
+- `main`（`15d0efe`）：CI 10/10 与 Security 4/4 全绿。
+- Dependabot PR #3–#8 已更新至最新 `main` 并通过 15/15 检查（保持开启，供后续按依赖升级顺序合并）。
+- 发布物：Git tag `v1.0.0` 与 GitHub Release。
+
 ## [0.5.0] - 2026-12-21
 
 **企业上线硬化（P1-5 ~ P1-10）**：多 worker 状态外置、参数发布门禁闭环、可观测性、审计归档与死信重放、安全工程化、OIDC/SSO 与 S3 对象存储。默认安装仍以 SQLite + 本地存储 + 静态 Token 运行，新能力全部通过可选 extras 装配。

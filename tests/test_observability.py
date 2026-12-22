@@ -76,7 +76,7 @@ def test_metrics_endpoint_exposes_metric_families_and_healthz(client):
     h = client.get("/healthz")
     assert h.status_code == 200
     data = h.json()
-    assert data["status"] == "ok" and data["version"] == "0.5.0"
+    assert data["status"] == "ok" and data["version"] == "1.0.0"
     assert data["observability"] == {
         "otel_enabled": False, "prometheus": True, "metrics_path": "/metrics",
     }

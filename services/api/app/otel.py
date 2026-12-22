@@ -81,7 +81,7 @@ def setup(*, service_name: str | None = None, sample_ratio: float | None = None)
             sample_ratio = 1.0
     ratio = min(1.0, max(0.0, sample_ratio))
     provider = TracerProvider(
-        resource=Resource.create({"service.name": name, "service.version": "0.5.0"}),
+        resource=Resource.create({"service.name": name, "service.version": "1.0.0"}),
         sampler=ParentBased(TraceIdRatioBased(ratio)),
     )
     endpoint = os.environ.get("VALUATION_OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()

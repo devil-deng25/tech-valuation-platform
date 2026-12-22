@@ -4,16 +4,23 @@
 
 | 版本 | 安全更新 |
 |---|---|
-| 0.5.x | ✅ |
-| 0.4.x | ✅（升级建议） |
-| 0.3.x | ⚠️ 仅关键修复（建议升级） |
-| < 0.3 | ❌ |
+| 1.0.x | ✅ |
+| 0.5.x | ✅（升级建议） |
+| 0.4.x | ⚠️ 仅关键修复（建议升级） |
+| < 0.4 | ❌ |
 
 ## 报告漏洞
 
-请**不要**通过公开 Issue 报告安全问题。发送邮件至仓库维护者（GitHub 用户名 `devil-deng25`，邮件请走 GitHub 个人主页公开联系方式），并在标题注明 `[SECURITY] valuation-platform`。
+请**不要**通过公开 Issue 报告安全问题。优先使用 GitHub 仓库 **Security → Report a vulnerability**（Private Vulnerability Reporting，已开启）；也可发送邮件至仓库维护者（GitHub 用户名 `devil-deng25`，邮件请走 GitHub 个人主页公开联系方式），并在标题注明 `[SECURITY] valuation-platform`。
 
 我们会在 7 个工作日内确认，修复后在本仓库发布安全公告。请勿在修复发布前公开细节。
+
+## 仓库安全基线（v1.0.0）
+
+- `main` 分支保护：必须通过 PR、14 项必需状态检查且分支保持最新、线性历史（仅 Squash 合并）、禁止 force push / 删除分支、要求解决对话；管理员同样受约束。
+- 仓库安全开关：Dependabot alerts 与 Security updates、Private Vulnerability Reporting、Secret scanning 与 Push protection 均已开启。
+- 工作流最小权限：`ci.yml`、`security.yml`、`audit-verify.yml` 顶层 `contents: read`；`etl.yml` 仅授予创建 PR/Issue 所需的最小写权限。
+- 代码所有者：`.github/CODEOWNERS` 指定维护者负责安全与发布相关路径评审；Dependabot 标签 `dependencies`、`security`、`ci` 已预置。
 
 ## 安全工程化（P1-9）
 

@@ -251,7 +251,7 @@ curl -s -X POST localhost:8000/api/v1/agent/runs/$RUN_ID/resume -H 'Authorizatio
 
 ```bash
 curl -s http://127.0.0.1:8000/healthz
-# {"status":"ok","service":"valuation-api","version":"0.5.0","engine_version":"cost-2026.1","data_version":"params-2026.07.2",
+# {"status":"ok","service":"valuation-api","version":"1.0.0","engine_version":"cost-2026.1","data_version":"params-2026.07.2",
 #  "observability":{"otel_enabled":false,"prometheus":true,"metrics_path":"/metrics"},
 #  "limiter_backend":"memory","checkpointer_backend":"sqlite","auth_mode":"token","object_store":{"backend":"local",...}}
 # 质量状态请查 GET /api/v1/meta（免登录不可见）
