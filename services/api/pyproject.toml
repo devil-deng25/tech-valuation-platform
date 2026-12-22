@@ -31,7 +31,7 @@ dev = [
 ]
 # PostgreSQL 主库 + 多 worker LangGraph checkpoint（langgraph-checkpoint-postgres）
 postgres = [
-    "psycopg[binary]>=3.2",
+    "psycopg[binary]>=3.3.10",
     "langgraph-checkpoint-postgres>=3.0",
     "psycopg-pool>=3.2",
 ]
