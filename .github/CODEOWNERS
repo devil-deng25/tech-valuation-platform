@@ -1,0 +1,7 @@
+# 代码所有者：仓库维护者默认负责全部路径的评审
+* @devil-deng25
+
+# 安全与发布相关配置优先由维护者评审
+/.github/ @devil-deng25
+/SECURITY.md @devil-deng25
+/deploy/ @devil-deng25
