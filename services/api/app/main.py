@@ -201,7 +201,7 @@ def create_app(
     otel.setup()
     app = FastAPI(
         title="科技成果评估平台 API",
-        version="0.5.0",
+        version="1.0.0",
         description="成本法自动测算 · 确定性引擎 · 审计链 · 故障降级（AC-02）· Agent 编排/反思/工具网关/报告（AC-03/04/06）",
     )
     resolved_db = str(db_path or config.db_path())
